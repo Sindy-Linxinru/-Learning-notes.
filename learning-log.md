@@ -4,4 +4,4 @@
 
 | 日期 | 领域 | 主题与核心概念 | ZPD 难度 | 关联前序概念 | 检验题状态/掌握度 | 文章归档 |
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| 2026-12-23 | 系统思维、博弈论与通用方法论 | 布雷斯悖论（Braess's Paradox）、纳什均衡、拥堵负外部性、无政府代价（Price of Anarchy） | L2 | 认知拓展起点（Day 1） | 待作答 | [2026-12-23-braess-paradox.md](articles/2026-12-23-braess-paradox.md) |
+| 2026-12-23 | 系统与认知科学 | 布雷斯悖论（Braess's Paradox）、纳什均衡、拥堵负外部性、无政府代价（Price of Anarchy） | L2 | 认知拓展起点（Day 1） | 2/3 基本掌握（跳过计算题；机制纠错到位，待巩固负外部性前提） | [2026-12-23-braess-paradox.md](articles/2026-12-23-braess-paradox.md) |

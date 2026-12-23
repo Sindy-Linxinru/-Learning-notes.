@@ -306,13 +306,56 @@ function parseArticleMarkdown(filename, raw) {
     break;
   }
 
-  // Parse Quiz questions
+  // Parse Quiz questions & optional hidden <details class="quiz-answer-key"> answer explanations
   let quizTitle = '核心原理检验';
   let quizIntro = '';
   const quizQuestions = [];
   if (quizHeadingIdx !== -1) {
     quizTitle = lines[quizHeadingIdx].replace(/^##\s+/, '').trim();
-    const quizLines = lines.slice(quizHeadingIdx + 1);
+    const quizRawBlock = lines.slice(quizHeadingIdx + 1).join('\n');
+
+    // Extract hidden answer key block if present
+    const answerMap = new Map();
+    let cleanQuizBlock = quizRawBlock;
+    const detailsMatch = quizRawBlock.match(/<details[^>]*>[\s\S]*?<\/details>/i);
+    if (detailsMatch) {
+      cleanQuizBlock = quizRawBlock.replace(detailsMatch[0], '').trim();
+      const innerAnswerText = detailsMatch[0]
+        .replace(/<details[^>]*>/i, '')
+        .replace(/<\/details>/i, '')
+        .replace(/<summary[^>]*>[\s\S]*?<\/summary>/i, '')
+        .trim();
+
+      let curAnsIdx = null;
+      let curAnsLines = [];
+      const flushAns = () => {
+        if (curAnsIdx === null) return;
+        const expText = curAnsLines.join('\n').trim();
+        const optMatch =
+          expText.match(/\*\*参考答案\*\*[：:]\s*\**([A-D])\b/i) ||
+          expText.match(/参考答案[：:]\s*\**([A-D])\b/i) ||
+          expText.match(/\*\*正确答案\*\*[：:]\s*\**([A-D])\b/i) ||
+          expText.match(/\*\*参考结论\*\*[：:]\s*(?:选|选择)?\s*\**([A-D])\b/i);
+        answerMap.set(curAnsIdx, {
+          correctOption: optMatch ? optMatch[1].toUpperCase() : null,
+          explanation: expText,
+        });
+      };
+
+      for (const aLine of innerAnswerText.split(/\r?\n/)) {
+        const m = aLine.match(/^(\d+)\.\s+(.+)$/);
+        if (m) {
+          flushAns();
+          curAnsIdx = Number(m[1]);
+          curAnsLines = [m[2].trim()];
+        } else if (curAnsIdx !== null) {
+          curAnsLines.push(aLine);
+        }
+      }
+      flushAns();
+    }
+
+    const quizLines = cleanQuizBlock.split(/\r?\n/);
 
     // Strip trailing interactive tip blockquote if present
     const filteredQuizLines = [];
@@ -334,11 +377,15 @@ function parseArticleMarkdown(filename, raw) {
           tag = tagMatch[1].trim();
           promptRest = tagMatch[2].trim();
         }
+        const idx = Number(qMatch[1]);
+        const ansInfo = answerMap.get(idx) || { correctOption: null, explanation: '' };
         currentQ = {
-          index: Number(qMatch[1]),
+          index: idx,
           tag,
           prompt: promptRest,
           options: [],
+          correctOption: ansInfo.correctOption,
+          explanation: ansInfo.explanation,
           raw: line,
         };
         continue;
@@ -965,6 +1012,8 @@ const server = http.createServer(async (req, res) => {
         ...prev,
         ...(body.answers !== undefined ? { answers: body.answers } : {}),
         ...(body.choices !== undefined ? { choices: body.choices } : {}),
+        ...(body.graded !== undefined ? { graded: body.graded } : {}),
+        ...(body.selfChecks !== undefined ? { selfChecks: body.selfChecks } : {}),
         ...(body.notes !== undefined ? { notes: body.notes } : {}),
         ...(body.reflection !== undefined ? { reflection: body.reflection } : {}),
         ...(body.readingProgress !== undefined ? { readingProgress: body.readingProgress } : {}),
