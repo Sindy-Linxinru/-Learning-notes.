@@ -59,20 +59,20 @@
     <!-- ==================== VIEW 1: READER + SPLIT QUIZ ==================== -->
     <section id="view-reader" class="view-section active">
       <div class="reader-layout" id="readerLayout">
-        <!-- Left Drawer: Articles Archive & TOC -->
+        <!-- Left Drawer: Unified Book-Style Table of Contents -->
         <aside class="reader-sidebar" id="readerSidebar">
-          <div class="sidebar-tabs">
-            <button class="sidebar-tab active" data-stab="articles">文章归档 <span class="badge-mini" id="articleCountBadge">0</span></button>
-            <button class="sidebar-tab" data-stab="toc">本文目录</button>
-          </div>
-          <div class="sidebar-panel active" id="stab-articles">
-            <div class="sidebar-search-wrap">
-              <input id="sidebarSearch" type="search" class="input-soft" placeholder="筛选标题、领域或概念…" />
+          <div class="book-toc-header">
+            <div class="book-toc-title-row">
+              <span class="book-toc-title">全书目录</span>
+              <span class="badge-mini" id="articleCountBadge">0</span>
             </div>
-            <div id="articleList" class="article-list"></div>
+            <button type="button" id="btnToggleSubToc" class="book-toc-toggle" title="展开或收起当前章节小节">收起小节</button>
           </div>
-          <div class="sidebar-panel" id="stab-toc">
-            <div id="tocList" class="toc-list"></div>
+          <div class="book-toc-search">
+            <input id="sidebarSearch" type="search" class="input-soft" placeholder="按日期、主题或概念检索章节…" />
+          </div>
+          <div class="book-toc-scroll">
+            <div id="bookTocTree" class="book-toc-tree"></div>
           </div>
         </aside>
 

@@ -32,6 +32,7 @@ const state = {
   fontIndex: 1,
   hideSidebar: false,
   hideQuiz: false,
+  expandActiveSubToc: true,
   selectedQuote: '',
   saveTimer: null,
   logFilters: {
@@ -429,8 +430,8 @@ async function loadOverview(keepArticle = true) {
 async function loadArticle(slug) {
   const detail = await apiFetch(`/api/articles/${encodeURIComponent(slug)}`);
   state.currentArticle = detail;
-  renderArticleSidebar();
   renderArticleContent(detail);
+  renderArticleSidebar();
   renderQuizWorkbench(detail);
 }
 
@@ -456,6 +457,23 @@ function switchView(viewId) {
 
 // ---------------- VIEW 1: Reader & Sidebar ----------------
 
+function extractChapterTheme(article) {
+  const raw = (article.title || '').trim();
+  if (raw.includes('——')) {
+    const after = raw.split('——').slice(1).join('——').trim();
+    if (after) return after;
+  }
+  if (article.concepts?.length) {
+    return article.concepts[0].replace(/[（(][^）)]+[）)]/g, '').trim();
+  }
+  return raw;
+}
+
+function formatVolumeMonth(dateStr = '') {
+  const m = String(dateStr).match(/^(\d{4})-(\d{2})/);
+  return m ? `${m[1]} 年 ${Number(m[2])} 月` : '归档章节';
+}
+
 function renderArticleSidebar() {
   const articles = state.overview?.articles || [];
   $('#articleCountBadge').textContent = articles.length;
@@ -463,45 +481,112 @@ function renderArticleSidebar() {
 
   const filtered = articles.filter((a) => {
     if (!query) return true;
+    const theme = extractChapterTheme(a).toLowerCase();
     return (
+      (a.date || '').toLowerCase().includes(query) ||
+      theme.includes(query) ||
       a.title.toLowerCase().includes(query) ||
       a.domain.toLowerCase().includes(query) ||
       (a.concepts || []).some((c) => c.toLowerCase().includes(query))
     );
   });
 
-  const listEl = $('#articleList');
+  const treeEl = $('#bookTocTree');
+  if (!treeEl) return;
   if (filtered.length === 0) {
-    listEl.innerHTML = `<div class="empty-state">无匹配文章</div>`;
+    treeEl.innerHTML = `<div class="empty-state">无匹配章节</div>`;
     return;
   }
 
-  listEl.innerHTML = filtered
-    .map((a) => {
-      const active = state.currentArticle?.slug === a.slug ? 'active' : '';
-      const color = getDomainColor(a.domain);
-      return `
-        <button class="article-nav-item ${active}" data-slug="${escapeHtml(a.slug)}">
-          <div class="ani-top">
-            <span>${escapeHtml(a.date)}</span>
-            <span class="level-badge">${escapeHtml(a.level)}</span>
-          </div>
-          <div class="ani-title">${escapeHtml(a.title)}</div>
-          <div class="ani-foot">
-            <span class="domain-dot-label">
-              <i class="domain-dot" style="background:${color}"></i>
-              <span>${escapeHtml(a.domain.split('、')[0])}</span>
-            </span>
-            ${renderStatusBadge(a.status)}
-          </div>
-        </button>
-      `;
-    })
-    .join('');
+  // Group chapters by Year-Month volume like a book
+  const volumes = new Map();
+  for (const a of filtered) {
+    const vol = formatVolumeMonth(a.date);
+    if (!volumes.has(vol)) volumes.set(vol, []);
+    volumes.get(vol).push(a);
+  }
 
-  listEl.querySelectorAll('.article-nav-item').forEach((btn) => {
-    btn.addEventListener('click', () => loadArticle(btn.dataset.slug));
+  // Collect headings of currently active article for nested sub-TOC
+  const activeHeadings = $$('#articleProse h2, #articleProse h3');
+
+  const htmlParts = [];
+  for (const [volLabel, items] of volumes.entries()) {
+    htmlParts.push(`<div class="book-volume-label"><span>${escapeHtml(volLabel)}</span><span>${items.length} 篇</span></div>`);
+    for (const a of items) {
+      const isActive = state.currentArticle?.slug === a.slug;
+      const showSub = isActive && state.expandActiveSubToc && activeHeadings.length > 0;
+      const color = getDomainColor(a.domain);
+      const theme = extractChapterTheme(a);
+      const dateText = a.date || '未定日期';
+
+      const subTocHtml = showSub
+        ? `<div class="book-subtoc">
+            ${activeHeadings
+              .map((h) => {
+                const depth = h.tagName === 'H3' ? 'depth-3' : 'depth-2';
+                return `<a class="toc-link ${depth}" href="#${escapeHtml(h.id)}" data-target="${escapeHtml(h.id)}">${escapeHtml(h.textContent)}</a>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+      htmlParts.push(`
+        <div class="book-chapter">
+          <button class="book-chapter-btn ${isActive ? 'active' : ''}" data-slug="${escapeHtml(a.slug)}" title="${escapeHtml(a.title)}">
+            <div class="book-chapter-main">
+              <span class="book-chapter-caret">${showSub ? '▾' : '▸'}</span>
+              <span class="book-chapter-name">
+                <span class="book-chapter-date">${escapeHtml(dateText)}</span>
+                <span class="book-chapter-sep">|</span>
+                <span>${escapeHtml(theme)}</span>
+              </span>
+            </div>
+            <div class="book-chapter-meta">
+              <span class="domain-dot-label">
+                <i class="domain-dot" style="background:${color}"></i>
+                <span>${escapeHtml(a.domain.split('、')[0])} · ${escapeHtml(a.level)}</span>
+              </span>
+              ${renderStatusBadge(a.status)}
+            </div>
+          </button>
+          ${subTocHtml}
+        </div>
+      `);
+    }
+  }
+
+  treeEl.innerHTML = htmlParts.join('');
+
+  treeEl.querySelectorAll('.book-chapter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const slug = btn.dataset.slug;
+      if (state.currentArticle?.slug === slug) {
+        state.expandActiveSubToc = !state.expandActiveSubToc;
+        updateSubTocToggleLabel();
+        renderArticleSidebar();
+        updateScrollProgress();
+      } else {
+        state.expandActiveSubToc = true;
+        updateSubTocToggleLabel();
+        loadArticle(slug);
+      }
+    });
   });
+
+  treeEl.querySelectorAll('.toc-link').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const target = document.getElementById(link.dataset.target);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  updateScrollProgress();
+}
+
+function updateSubTocToggleLabel() {
+  const btn = $('#btnToggleSubToc');
+  if (btn) btn.textContent = state.expandActiveSubToc ? '收起小节' : '展开小节';
 }
 
 function renderArticleContent(article) {
@@ -582,28 +667,6 @@ function renderArticleContent(article) {
       </div>
     </div>
   `;
-
-  // Populate TOC
-  const tocEl = $('#tocList');
-  const headings = $$('#articleProse h2, #articleProse h3');
-  if (headings.length === 0) {
-    tocEl.innerHTML = `<div class="empty-state">本文无章节标题</div>`;
-  } else {
-    tocEl.innerHTML = headings
-      .map((h) => {
-        const depth = h.tagName === 'H3' ? 'depth-3' : 'depth-2';
-        return `<a class="toc-link ${depth}" href="#${escapeHtml(h.id)}" data-target="${escapeHtml(h.id)}">${escapeHtml(h.textContent)}</a>`;
-      })
-      .join('');
-
-    tocEl.querySelectorAll('.toc-link').forEach((link) => {
-      link.addEventListener('click', (e) => {
-        e.preventDefault();
-        const target = document.getElementById(link.dataset.target);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    });
-  }
 
   // Bind bottom CTA & note events
   $('#btnOpenQuizFromBottom')?.addEventListener('click', () => {
@@ -1772,12 +1835,11 @@ function bindGlobalEvents() {
     savePreferences();
   });
 
-  // Sidebar tabs (articles / toc)
-  $$('.sidebar-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      $$('.sidebar-tab').forEach((t) => t.classList.toggle('active', t === tab));
-      $$('.sidebar-panel').forEach((p) => p.classList.toggle('active', p.id === `stab-${tab.dataset.stab}`));
-    });
+  // Book TOC sub-outline toggle
+  $('#btnToggleSubToc')?.addEventListener('click', () => {
+    state.expandActiveSubToc = !state.expandActiveSubToc;
+    updateSubTocToggleLabel();
+    renderArticleSidebar();
   });
 
   $('#sidebarSearch').addEventListener('input', renderArticleSidebar);
