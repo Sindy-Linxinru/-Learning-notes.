@@ -179,19 +179,13 @@ code {
   gap: 10px;
 }
 
-.brand-seal {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: #fcf9f2;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-serif);
-  font-weight: 700;
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
+.brand-logo {
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
   flex-shrink: 0;
+  display: block;
+  box-shadow: 0 2px 6px rgba(181, 80, 51, 0.22);
 }
 
 .brand-title {
