@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>每日认知拓展 · ZPD 精读与答题工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23B55033'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23FCF9F2' font-family='Georgia,serif' font-weight='700' font-size='26'%3EZPD%3C/text%3E%3C/svg%3E" />
+  <!-- KaTeX for crisp LaTeX formula rendering (with graceful offline fallback built into app.js) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/marked@14.1.2/marked.min.js" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Top Reading Progress Line -->
+  <div id="readingProgressBar" class="reading-progress-bar" aria-hidden="true"></div>
+
+  <!-- App Header -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand-seal" title="最近发展区（Zone of Proximal Development）">ZPD</div>
+      <div class="brand-meta">
+        <div class="brand-title">每日认知拓展</div>
+        <div class="brand-sub">最近发展区 · 精读与答题工作台</div>
+      </div>
+    </div>
+
+    <nav class="main-nav" role="tablist" aria-label="主视图切换">
+      <button class="nav-tab active" data-view="reader" role="tab" aria-selected="true">
+        <span class="nav-icon">📖</span><span>精读与答题</span>
+      </button>
+      <button class="nav-tab" data-view="dashboard" role="tab" aria-selected="false">
+        <span class="nav-icon">🧭</span><span>ZPD 仪表盘</span>
+      </button>
+      <button class="nav-tab" data-view="graph" role="tab" aria-selected="false">
+        <span class="nav-icon">✦</span><span>知识脉络</span>
+      </button>
+      <button class="nav-tab" data-view="profile" role="tab" aria-selected="false">
+        <span class="nav-icon">✎</span><span>画像与线索</span>
+      </button>
+    </nav>
+
+    <div class="header-right">
+      <button id="btnGitSync" class="icon-btn git-btn" title="查看 Git 状态并一键提交推送到远程仓库">
+        <span class="git-dot" id="gitStatusDot"></span>
+        <span class="btn-label" id="gitStatusLabel">Git 同步</span>
+      </button>
+      <button id="btnRefresh" class="icon-btn" title="重新扫描本地 Markdown 文件">
+        <span class="btn-ico">↻</span><span class="btn-label">同步本地</span>
+      </button>
+      <button id="btnTheme" class="icon-btn" title="切换护眼模式（宣纸 / 羊皮纸 / 暗夜）">
+        <span class="btn-ico" id="themeIcon">☀</span><span class="btn-label" id="themeLabel">宣纸</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content Shell -->
+  <main class="app-main">
+    <!-- ==================== VIEW 1: READER + SPLIT QUIZ ==================== -->
+    <section id="view-reader" class="view-section active">
+      <div class="reader-layout" id="readerLayout">
+        <!-- Left Drawer: Articles Archive & TOC -->
+        <aside class="reader-sidebar" id="readerSidebar">
+          <div class="sidebar-tabs">
+            <button class="sidebar-tab active" data-stab="articles">文章归档 <span class="badge-mini" id="articleCountBadge">0</span></button>
+            <button class="sidebar-tab" data-stab="toc">本文目录</button>
+          </div>
+          <div class="sidebar-panel active" id="stab-articles">
+            <div class="sidebar-search-wrap">
+              <input id="sidebarSearch" type="search" class="input-soft" placeholder="筛选标题、领域或概念…" />
+            </div>
+            <div id="articleList" class="article-list"></div>
+          </div>
+          <div class="sidebar-panel" id="stab-toc">
+            <div id="tocList" class="toc-list"></div>
+          </div>
+        </aside>
+
+        <!-- Center Column: Editorial Article Reader -->
+        <article class="reader-stage" id="readerStage">
+          <div class="reader-toolbar">
+            <div class="toolbar-group">
+              <button id="btnToggleSidebar" class="pill-btn" title="展开/收起左侧归档与目录">☰ 目录</button>
+              <button id="btnFocusMode" class="pill-btn" title="专注阅读模式（收起两侧栏）">◎ 专注</button>
+            </div>
+            <div class="toolbar-group">
+              <div class="font-size-control" aria-label="字号调节">
+                <button id="btnFontDown" class="mini-btn" title="缩小字号">A-</button>
+                <span id="fontSizeLabel" class="font-size-label">标准</span>
+                <button id="btnFontUp" class="mini-btn" title="放大字号">A+</button>
+              </div>
+              <button id="btnAddNoteQuick" class="pill-btn" title="记一条阅读随笔">+ 随笔</button>
+              <button id="btnToggleQuiz" class="pill-btn accent active" title="展开或收起右侧分栏答题工作台">
+                ✎ 检验题 <span class="badge-pill" id="quizCountPill">3</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="reader-scroll" id="readerScroll">
+            <div class="article-container" id="articleContainer">
+              <!-- Populated dynamically -->
+              <div class="empty-state">正在读取本地知识库文章…</div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Right Split Pane: Quiz Workbench & Sync -->
+        <aside class="quiz-workbench" id="quizWorkbench">
+          <div class="workbench-header">
+            <div>
+              <div class="workbench-title">核心原理检验</div>
+              <div class="workbench-sub" id="quizSaveStatus">边读边思，草稿自动保存在本地</div>
+            </div>
+            <button id="btnCloseQuiz" class="icon-close" title="收起答题栏">✕</button>
+          </div>
+
+          <div class="workbench-scroll" id="quizBody">
+            <!-- Populated dynamically -->
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: ZPD DASHBOARD ==================== -->
+    <section id="view-dashboard" class="view-section">
+      <div class="page-container">
+        <div class="page-hero">
+          <div>
+            <h1 class="page-title">ZPD 认知拓展仪表盘</h1>
+            <p class="page-subtitle">实时读取 <code>profile.md</code> 与 <code>learning-log.md</code>，追踪五大领域的最近发展区跃迁轨迹。</p>
+          </div>
+          <button id="btnGoLatest" class="primary-btn">继续阅读最新一篇 →</button>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="kpi-grid" id="dashboardKpis"></div>
+
+        <!-- Radar + 5 Domains Progress -->
+        <div class="dashboard-split">
+          <div class="card radar-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">五大领域 ZPD 难度雷达</h2>
+                <p class="card-desc">L1 基础建构 → L2 机制拆解 → L3 进阶推演 → L4 深度原典</p>
+              </div>
+              <span class="tag-soft" id="radarAvgBadge">均阶 L2.0</span>
+            </div>
+            <div id="radarChartWrap" class="radar-wrap"></div>
+          </div>
+
+          <div class="card domains-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">领域锚点与下一步建议</h2>
+                <p class="card-desc">点击「校准」可直接修改难度与探索偏好并同步至 profile.md</p>
+              </div>
+              <button class="text-btn" id="btnJumpProfile">前往画像校准 →</button>
+            </div>
+            <div id="domainCardsList" class="domain-cards-list"></div>
+          </div>
+        </div>
+
+        <!-- Learning Log Table -->
+        <div class="card log-card">
+          <div class="card-header wrap">
+            <div>
+              <h2 class="card-title">学习台账与防重记录</h2>
+              <p class="card-desc">与 <code>learning-log.md</code> 实时双向同步</p>
+            </div>
+            <div class="filter-bar">
+              <input id="logSearchInput" type="search" class="input-soft" placeholder="搜索核心概念或主题…" />
+              <select id="logDomainFilter" class="select-soft">
+                <option value="">全部领域</option>
+              </select>
+              <div class="chip-group" id="logStatusFilter">
+                <button class="filter-chip active" data-status="all">全部</button>
+                <button class="filter-chip" data-status="pending">待作答</button>
+                <button class="filter-chip" data-status="mastered">已掌握</button>
+                <button class="filter-chip" data-status="review">需巩固</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="editorial-table">
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th>所属领域</th>
+                  <th>主题与核心概念</th>
+                  <th>难度</th>
+                  <th>关联前序概念</th>
+                  <th>掌握度状态</th>
+                  <th class="text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody id="learningLogTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: KNOWLEDGE GRAPH ==================== -->
+    <section id="view-graph" class="view-section">
+      <div class="graph-page">
+        <div class="graph-toolbar">
+          <div>
+            <h1 class="page-title-sm">跨学科知识脉络图</h1>
+            <p class="page-subtitle-sm">串联五大领域、每日精读文章、核心概念与待点亮的下一步前沿</p>
+          </div>
+          <div class="graph-controls">
+            <select id="graphDomainSelect" class="select-soft">
+              <option value="">聚焦：全部领域</option>
+            </select>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggleConcepts" checked />
+              <span>核心概念星点</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggleFrontiers" checked />
+              <span>待探索方向</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="graph-workspace">
+          <div class="graph-canvas-wrap" id="graphCanvasWrap">
+            <svg id="knowledgeSvg" class="knowledge-svg" viewBox="0 0 1120 680" preserveAspectRatio="xMidYMid meet"></svg>
+            <div class="graph-legend">
+              <span><i class="legend-dot hub"></i>领域中枢</span>
+              <span><i class="legend-dot article"></i>已归档文章</span>
+              <span><i class="legend-dot concept"></i>核心概念</span>
+              <span><i class="legend-dot frontier"></i>待点亮前沿</span>
+            </div>
+          </div>
+
+          <aside class="graph-inspector card" id="graphInspector">
+            <div class="inspector-empty">
+              <div class="inspector-ornament">✦</div>
+              <h3>点选画布中的任意节点</h3>
+              <p>查看该领域、精读文章或核心概念的详细连接，并一键跳转精读或将其加入你的「待探索线索」。</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: PROFILE & CLUES EDITOR ==================== -->
+    <section id="view-profile" class="view-section">
+      <div class="page-container">
+        <div class="page-hero">
+          <div>
+            <h1 class="page-title">认知画像与待探索线索</h1>
+            <p class="page-subtitle">这里的每一项修改都会直接写回本地 <code>profile.md</code>，次日 08:30 定时任务将自动按你的新偏好定制精读文章。</p>
+          </div>
+        </div>
+
+        <div class="profile-grid">
+          <!-- Left: Exploration Clues & Feedback -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">待探索线索 & 难度反馈</h2>
+                <p class="card-desc">写下你最近想攻克的问题、想深挖的领域，或对近期文章深度的体感反馈</p>
+              </div>
+            </div>
+
+            <form id="addClueForm" class="clue-form">
+              <div class="form-row">
+                <select id="clueType" class="select-soft">
+                  <option value="待探索线索">待探索线索（希望后续优先讲）</option>
+                  <option value="难度反馈">难度反馈（校准脚手架深浅）</option>
+                  <option value="实践映射">实践映射（想结合的业务/生活场景）</option>
+                </select>
+                <select id="clueDomain" class="select-soft">
+                  <option value="">不限领域 / 跨学科</option>
+                </select>
+              </div>
+              <textarea id="clueText" rows="3" class="textarea-soft" placeholder="例如：最近在设计 B 端权限与审批流，想深入理解「康威定律」或「古德哈特定律 / 指标异化」…"></textarea>
+              <div class="form-actions">
+                <span class="form-hint">保存后将追加至 profile.md 第 5 节</span>
+                <button type="submit" class="primary-btn">写入 profile.md</button>
+              </div>
+            </form>
+
+            <div class="divider-soft"></div>
+
+            <div class="clues-list-header">
+              <span>当前已记录条目</span>
+              <span class="badge-mini" id="cluesCountBadge">0</span>
+            </div>
+            <div id="cluesList" class="clues-list"></div>
+          </div>
+
+          <!-- Right: 5 Domains Calibration -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">五大领域 ZPD 难度与方向校准</h2>
+                <p class="card-desc">直接调整 L1–L4 等级或「下一步探索建议」，点击保存即更新 profile.md 表格</p>
+              </div>
+            </div>
+            <div id="profileDomainEditors" class="domain-editors"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Reference: Background & Level Standards -->
+        <div class="card profile-reference-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">画像基准与 L1–L4 难度标尺</h2>
+              <p class="card-desc">读取自 <code>profile.md</code> 第 1–2 节</p>
+            </div>
+          </div>
+          <div class="reference-two-col">
+            <div id="profileBackgroundList" class="kv-list"></div>
+            <div id="profileLevelsList" class="level-scale-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Selection Floating Action for Highlight -> Note -->
+  <button id="selectionQuoteBtn" class="selection-quote-btn" hidden>❝ 摘录为随笔</button>
+
+  <!-- Modal: Prompt Preview / Copy for AI Grading -->
+  <div id="promptModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="promptModalTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="promptModalTitle">已生成 AI 批改提示词</h3>
+          <p class="modal-sub">直接粘贴到 Antigravity 对话框发送，助手将逐题批改并帮你同步更新台账与难度画像。</p>
+        </div>
+        <button class="icon-close" id="btnCloseModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <textarea id="promptPreviewArea" class="prompt-preview" readonly rows="14"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="pill-btn" id="btnCloseModalFooter">关闭</button>
+        <button class="primary-btn" id="btnCopyPromptAgain">再次复制全部内容</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Git Sync & Remote Configuration -->
+  <div id="gitModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="gitModalTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="gitModalTitle">Git 同步与远程仓库</h3>
+          <p class="modal-sub">仅同步文章、台账、画像与工作台代码（本地随笔与答题草稿已通过 <code>.gitignore</code> 忽略）。</p>
+        </div>
+        <button class="icon-close" id="btnCloseGitModal">✕</button>
+      </div>
+      <div class="modal-body git-modal-body">
+        <div class="git-status-summary" id="gitStatusSummary">正在检测本地 Git 仓库状态…</div>
+
+        <div class="sync-field">
+          <label for="gitRemoteInput">远程仓库地址（origin，支持 HTTPS 或 SSH）</label>
+          <div class="dec-edit-row">
+            <input id="gitRemoteInput" type="text" class="input-soft" placeholder="例如：https://github.com/你的用户名/daily-zpd.git 或 Gitee 仓库地址" />
+            <button type="button" class="secondary-btn" id="btnSaveGitRemote" style="white-space:nowrap;">绑定地址</button>
+          </div>
+        </div>
+
+        <div class="git-auto-row">
+          <label class="toggle-label">
+            <input type="checkbox" id="gitAutoSyncToggle" checked />
+            <span>每次写回掌握度、校准领域难度或新增线索后，自动提交并推送到 Git</span>
+          </label>
+        </div>
+
+        <div class="sync-field">
+          <label>当前待同步改动</label>
+          <div id="gitChangedFilesList" class="git-files-box"></div>
+        </div>
+
+        <div class="sync-field" style="margin-bottom:0;">
+          <label for="gitCommitMsgInput">自定义提交说明（可选，留空自动生成中文时间备注）</label>
+          <input id="gitCommitMsgInput" type="text" class="input-soft" placeholder="例如：sync: 新增每日精读与答题记录" />
+        </div>
+
+        <div id="gitErrorBanner" class="git-error-banner" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button class="pill-btn" id="btnRefreshGitStatus">刷新状态</button>
+        <button class="primary-btn" id="btnRunGitSync">⬆ 一键提交并推送到 Git</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script defer src="/app.js"></script>
+</body>
+</html>
