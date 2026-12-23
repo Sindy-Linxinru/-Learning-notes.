@@ -534,7 +534,6 @@ function renderArticleContent(article) {
         <span>${escapeHtml(article.levelCode || article.level)}</span>
         <span class="meta-sep">·</span>
         <span>${escapeHtml(article.readTime)}</span>
-        <span class="meta-sep">·</span>
         ${renderStatusBadge(article.status, true)}
       </div>
     </div>
@@ -714,7 +713,7 @@ function renderQuizWorkbench(article) {
       : '';
 
   const savedDiff = article.userState?.difficultyFeedback || '';
-  const diffPills = ['偏简单', '刚好在 ZPD', '偏难'];
+  const diffPills = ['偏简单', '刚好适合', '偏难'];
 
   const localSyncHtml = IS_STATIC
     ? ''
@@ -941,7 +940,7 @@ function renderArchiveView() {
       <span class="stat-cell-val">${stats.streakDays} 天</span>
     </div>
     <div class="stat-cell">
-      <span class="stat-cell-label">平均 ZPD 难度</span>
+      <span class="stat-cell-label">平均难度</span>
       <span class="stat-cell-val">L${stats.avgZpdLevel}</span>
     </div>
   `;

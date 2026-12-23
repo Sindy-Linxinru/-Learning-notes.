@@ -176,7 +176,8 @@ code {
 .header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  flex-shrink: 0;
 }
 
 .brand-logo {
@@ -193,6 +194,7 @@ code {
   font-size: 15.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .main-nav {
@@ -203,6 +205,7 @@ code {
   padding: 3px;
   border-radius: 9px;
   border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .nav-tab {
@@ -214,6 +217,7 @@ code {
   font-weight: 500;
   color: var(--ink-secondary);
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 .nav-tab:hover {
@@ -230,6 +234,7 @@ code {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -243,6 +248,7 @@ code {
   color: var(--ink-secondary);
   font-size: 12.5px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.14s ease;
 }
 .icon-btn:hover {
@@ -1738,12 +1744,21 @@ body.static-mode .local-only {
 @media (max-width: 920px) {
   .app-header {
     padding: 0 12px;
+    gap: 8px;
   }
-  .icon-btn .btn-label {
-    display: none;
+  .brand-logo {
+    width: 28px;
+    height: 28px;
+  }
+  .brand-title {
+    font-size: 14.5px;
+  }
+  .icon-btn .btn-label,
+  .static-only-badge {
+    display: none !important;
   }
   .nav-tab {
-    padding: 5px 13px;
+    padding: 5px 14px;
     font-size: 13px;
   }
   .app-main {
