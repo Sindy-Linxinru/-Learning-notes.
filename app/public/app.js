@@ -7,7 +7,7 @@ const IS_STATIC =
 const LOCAL_STORAGE_KEY = 'zpd_online_reader_state_v1';
 const isMobileViewport = () => window.innerWidth <= 920;
 
-const DOMAIN_PALETTE = ['#B55033', '#396A57', '#3B587D', '#7D537E', '#AE7927'];
+const DOMAIN_PALETTE = ['#B55033', '#396A57', '#3B587D', '#7D537E', '#AE7927', '#2F7A78'];
 const THEMES = [
   { id: 'paper', label: '宣纸', icon: '☀' },
   { id: 'sepia', label: '羊皮', icon: '📜' },
