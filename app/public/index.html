@@ -21,13 +21,13 @@
       <div class="brand-seal" title="最近发展区（Zone of Proximal Development）">ZPD</div>
       <div class="brand-meta">
         <div class="brand-title">每日认知拓展</div>
-        <div class="brand-sub">个人知识库 · ZPD 精读与笔记</div>
+        <div class="brand-sub">最近发展区 · 精读与答题工作台</div>
       </div>
     </div>
 
     <nav class="main-nav" role="tablist" aria-label="主视图切换">
       <button class="nav-tab active" data-view="reader" role="tab" aria-selected="true">
-        <span class="nav-icon">📚</span><span>知识库</span>
+        <span class="nav-icon">📖</span><span>精读与答题</span>
       </button>
       <button class="nav-tab" data-view="dashboard" role="tab" aria-selected="false">
         <span class="nav-icon">🧭</span><span>ZPD 仪表盘</span>
@@ -59,126 +59,47 @@
     <!-- ==================== VIEW 1: READER + SPLIT QUIZ ==================== -->
     <section id="view-reader" class="view-section active">
       <div class="reader-layout" id="readerLayout">
-        <!-- Left Drawer: Unified Knowledge Base Folder Tree & TOC -->
+        <!-- Left Drawer: Articles Archive & TOC -->
         <aside class="reader-sidebar" id="readerSidebar">
           <div class="sidebar-tabs">
-            <button class="sidebar-tab active" data-stab="articles">知识目录 <span class="badge-mini" id="articleCountBadge">0</span></button>
-            <button class="sidebar-tab" data-stab="toc">本文大纲</button>
+            <button class="sidebar-tab active" data-stab="articles">文章归档 <span class="badge-mini" id="articleCountBadge">0</span></button>
+            <button class="sidebar-tab" data-stab="toc">本文目录</button>
           </div>
           <div class="sidebar-panel active" id="stab-articles">
-            <div class="kb-quick-actions">
-              <button type="button" id="btnNewNote" class="primary-btn kb-btn-sm" style="flex:1;">+ 新建笔记</button>
-              <button type="button" id="btnNewFolder" class="secondary-btn kb-btn-sm" title="新建个人笔记分类目录">+ 目录</button>
-            </div>
             <div class="sidebar-search-wrap">
-              <input id="sidebarSearch" type="search" class="input-soft" placeholder="全局搜索精读、笔记、标签…" />
+              <input id="sidebarSearch" type="search" class="input-soft" placeholder="筛选标题、领域或概念…" />
             </div>
-            <div id="kbTagStrip" class="kb-tag-strip"></div>
-            <div id="kbTreeContainer" class="kb-tree"></div>
+            <div id="articleList" class="article-list"></div>
           </div>
           <div class="sidebar-panel" id="stab-toc">
             <div id="tocList" class="toc-list"></div>
           </div>
         </aside>
 
-        <!-- Center Column: Editorial Article Reader OR Personal Note Studio -->
+        <!-- Center Column: Editorial Article Reader -->
         <article class="reader-stage" id="readerStage">
-          <!-- Mode A: Daily ZPD Article Reader -->
-          <div id="articleWorkspace" class="stage-pane active">
-            <div class="reader-toolbar">
-              <div class="toolbar-group">
-                <button id="btnToggleSidebar" class="pill-btn" title="展开/收起左侧知识目录">☰ 目录</button>
-                <button id="btnFocusMode" class="pill-btn" title="专注阅读模式（收起两侧栏）">◎ 专注</button>
-              </div>
-              <div class="toolbar-group">
-                <div class="font-size-control" aria-label="字号调节">
-                  <button id="btnFontDown" class="mini-btn" title="缩小字号">A-</button>
-                  <span id="fontSizeLabel" class="font-size-label">标准</span>
-                  <button id="btnFontUp" class="mini-btn" title="放大字号">A+</button>
-                </div>
-                <button id="btnAddNoteQuick" class="pill-btn" title="记一条阅读随笔">+ 随笔</button>
-                <button id="btnCreateLinkedNote" class="pill-btn" title="基于当前文章新建关联笔记">✦ 沉淀笔记</button>
-                <button id="btnToggleQuiz" class="pill-btn accent active" title="展开或收起右侧分栏答题工作台">
-                  ✎ 检验题 <span class="badge-pill" id="quizCountPill">3</span>
-                </button>
-              </div>
+          <div class="reader-toolbar">
+            <div class="toolbar-group">
+              <button id="btnToggleSidebar" class="pill-btn" title="展开/收起左侧归档与目录">☰ 目录</button>
+              <button id="btnFocusMode" class="pill-btn" title="专注阅读模式（收起两侧栏）">◎ 专注</button>
             </div>
-
-            <div class="reader-scroll" id="readerScroll">
-              <div class="article-container" id="articleContainer">
-                <div class="empty-state">正在读取本地知识库文章…</div>
+            <div class="toolbar-group">
+              <div class="font-size-control" aria-label="字号调节">
+                <button id="btnFontDown" class="mini-btn" title="缩小字号">A-</button>
+                <span id="fontSizeLabel" class="font-size-label">标准</span>
+                <button id="btnFontUp" class="mini-btn" title="放大字号">A+</button>
               </div>
+              <button id="btnAddNoteQuick" class="pill-btn" title="记一条阅读随笔">+ 随笔</button>
+              <button id="btnToggleQuiz" class="pill-btn accent active" title="展开或收起右侧分栏答题工作台">
+                ✎ 检验题 <span class="badge-pill" id="quizCountPill">3</span>
+              </button>
             </div>
           </div>
 
-          <!-- Mode B: Personal Markdown Note Studio -->
-          <div id="noteWorkspace" class="stage-pane">
-            <div class="reader-toolbar note-toolbar">
-              <div class="toolbar-group">
-                <button id="btnToggleSidebarNote" class="pill-btn" title="展开/收起左侧知识目录">☰ 目录</button>
-                <select id="noteFolderSelect" class="select-soft note-folder-select" title="移动笔记到其他目录"></select>
-                <select id="noteTemplateApply" class="select-soft note-template-select" title="在光标处插入笔记模板">
-                  <option value="">插入模板…</option>
-                  <option value="review">产品复盘模板</option>
-                  <option value="reading">读书 / 长文精读模板</option>
-                  <option value="concept">核心概念卡片模板</option>
-                  <option value="meeting">会议 / 灵感速记模板</option>
-                </select>
-                <span id="noteSaveStatus" class="note-save-status">已自动保存</span>
-              </div>
-              <div class="toolbar-group">
-                <div class="chip-group" id="noteModeSwitch">
-                  <button type="button" class="filter-chip" data-nmode="edit">编辑</button>
-                  <button type="button" class="filter-chip active" data-nmode="split">分栏</button>
-                  <button type="button" class="filter-chip" data-nmode="preview">阅读</button>
-                </div>
-                <button type="button" id="btnSaveNoteGit" class="primary-btn kb-btn-sm">⬆ 保存并同步</button>
-                <button type="button" id="btnDeleteNote" class="pill-btn danger-ghost" title="删除此篇笔记">🗑</button>
-              </div>
-            </div>
-
-            <!-- Note Meta Header: Title, Tags, Linked ZPD Articles -->
-            <div class="note-meta-bar">
-              <input id="noteTitleInput" type="text" class="note-title-input" placeholder="输入笔记标题…" />
-              <div class="note-meta-rows">
-                <div class="meta-inline-group">
-                  <span class="meta-label">标签</span>
-                  <div id="noteTagsChips" class="meta-chips"></div>
-                  <input id="noteTagAddInput" type="text" class="meta-mini-input" placeholder="+ 输入标签回车" />
-                </div>
-                <div class="meta-inline-group">
-                  <span class="meta-label">关联精读</span>
-                  <div id="noteLinkedChips" class="meta-chips"></div>
-                  <select id="noteLinkArticleSelect" class="meta-mini-select">
-                    <option value="">+ 关联一篇精读…</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <!-- Markdown Formatting Toolbar -->
-            <div class="md-format-bar" id="mdFormatBar">
-              <button type="button" class="md-tool-btn" data-md="h2" title="二级标题">H2</button>
-              <button type="button" class="md-tool-btn" data-md="h3" title="三级标题">H3</button>
-              <button type="button" class="md-tool-btn" data-md="bold" title="加粗"><strong>B</strong></button>
-              <button type="button" class="md-tool-btn" data-md="quote" title="引用块">❝ 引用</button>
-              <button type="button" class="md-tool-btn" data-md="code" title="代码块">&lt;/&gt; 代码</button>
-              <button type="button" class="md-tool-btn" data-md="math" title="LaTeX 公式">∑ 公式</button>
-              <button type="button" class="md-tool-btn" data-md="todo" title="待办清单">☑ 待办</button>
-              <span class="md-sep"></span>
-              <button type="button" class="md-tool-btn accent" id="btnUploadNoteImage" title="上传本地图片保存到 assets/">🖼 插入图片</button>
-              <input type="file" id="noteImageFileInput" accept="image/*" hidden />
-              <span class="md-tip">支持 Ctrl+V 直接粘贴截图 · Ctrl+S 保存</span>
-            </div>
-
-            <!-- Split Editor & Live Preview -->
-            <div class="note-editor-body mode-split" id="noteEditorBody">
-              <div class="note-editor-pane">
-                <textarea id="noteMarkdownInput" class="note-textarea" spellcheck="false" placeholder="开始记录你的思考… 支持标准 Markdown、LaTeX 公式、待办清单，直接 Ctrl+V 粘贴截图即可自动上传到 assets/ 目录。"></textarea>
-              </div>
-              <div class="note-preview-pane" id="notePreviewPane">
-                <div class="note-preview-card prose" id="notePreviewProse"></div>
-              </div>
+          <div class="reader-scroll" id="readerScroll">
+            <div class="article-container" id="articleContainer">
+              <!-- Populated dynamically -->
+              <div class="empty-state">正在读取本地知识库文章…</div>
             </div>
           </div>
         </article>
@@ -296,10 +217,6 @@
               <span>核心概念星点</span>
             </label>
             <label class="toggle-label">
-              <input type="checkbox" id="toggleNotesNodes" checked />
-              <span>个人笔记</span>
-            </label>
-            <label class="toggle-label">
               <input type="checkbox" id="toggleFrontiers" checked />
               <span>待探索方向</span>
             </label>
@@ -311,8 +228,7 @@
             <svg id="knowledgeSvg" class="knowledge-svg" viewBox="0 0 1120 680" preserveAspectRatio="xMidYMid meet"></svg>
             <div class="graph-legend">
               <span><i class="legend-dot hub"></i>领域中枢</span>
-              <span><i class="legend-dot article"></i>每日精读</span>
-              <span><i class="legend-dot note"></i>个人笔记</span>
+              <span><i class="legend-dot article"></i>已归档文章</span>
               <span><i class="legend-dot concept"></i>核心概念</span>
               <span><i class="legend-dot frontier"></i>待点亮前沿</span>
             </div>
@@ -425,66 +341,6 @@
         <button class="pill-btn" id="btnCloseModalFooter">关闭</button>
         <button class="primary-btn" id="btnCopyPromptAgain">再次复制全部内容</button>
       </div>
-    </div>
-  </div>
-
-  <!-- Modal: Create New Note with Templates -->
-  <div id="newNoteModal" class="modal-backdrop" hidden>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="newNoteModalTitle">
-      <div class="modal-header">
-        <div>
-          <h3 id="newNoteModalTitle">新建个人笔记</h3>
-          <p class="modal-sub">笔记将以标准 Markdown 保存到本地 <code>notes/</code> 目录，支持随时同步到 GitHub。</p>
-        </div>
-        <button class="icon-close" id="btnCloseNewNoteModal">✕</button>
-      </div>
-      <form id="newNoteForm" class="modal-body git-modal-body">
-        <div class="sync-field">
-          <label for="newNoteTitle">笔记标题</label>
-          <input id="newNoteTitle" type="text" class="input-soft" placeholder="例如：B端审批流设计的三个反直觉规律" required />
-        </div>
-        <div class="form-row">
-          <div class="sync-field">
-            <label for="newNoteFolder">存放目录</label>
-            <select id="newNoteFolder" class="select-soft"></select>
-          </div>
-          <div class="sync-field">
-            <label for="newNoteLinkedArticle">关联每日精读（可选）</label>
-            <select id="newNoteLinkedArticle" class="select-soft">
-              <option value="">暂不关联</option>
-            </select>
-          </div>
-        </div>
-        <div class="sync-field">
-          <label>选择起始模板</label>
-          <div class="template-grid" id="newNoteTemplateGrid">
-            <button type="button" class="template-card active" data-tpl="blank">
-              <strong>空白笔记</strong>
-              <span>自由记录，简洁起步</span>
-            </button>
-            <button type="button" class="template-card" data-tpl="review">
-              <strong>产品 / 工作复盘</strong>
-              <span>目标、结果、归因与行动项</span>
-            </button>
-            <button type="button" class="template-card" data-tpl="reading">
-              <strong>读书 / 长文笔记</strong>
-              <span>核心论点、摘录与实务映射</span>
-            </button>
-            <button type="button" class="template-card" data-tpl="concept">
-              <strong>核心概念卡片</strong>
-              <span>定义、机制、边界与反例</span>
-            </button>
-            <button type="button" class="template-card" data-tpl="meeting">
-              <strong>会议 / 灵感速记</strong>
-              <span>要点结论与可勾选待办清单</span>
-            </button>
-          </div>
-        </div>
-        <div class="modal-footer" style="padding:8px 0 0;">
-          <button type="button" class="pill-btn" id="btnCancelNewNote">取消</button>
-          <button type="submit" class="primary-btn">创建并开始写作</button>
-        </div>
-      </form>
     </div>
   </div>
 

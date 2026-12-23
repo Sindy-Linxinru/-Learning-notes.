@@ -12,8 +12,6 @@ const __dirname = path.dirname(__filename);
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const ARTICLES_DIR = path.join(ROOT_DIR, 'articles');
-const NOTES_DIR = path.join(ROOT_DIR, 'notes');
-const ASSETS_DIR = path.join(ROOT_DIR, 'assets');
 const PROFILE_PATH = path.join(ROOT_DIR, 'profile.md');
 const LOG_PATH = path.join(ROOT_DIR, 'learning-log.md');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -31,10 +29,6 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.md': 'text/markdown; charset=utf-8',
 };
@@ -498,315 +492,6 @@ async function updateProfileCluesList(transformFn) {
   return nextBullets;
 }
 
-// ---------------- Personal Notes Knowledge Base ----------------
-
-function sanitizePathSegment(name = '') {
-  return String(name)
-    .trim()
-    .replace(/[<>:"\\|?*\x00-\x1f]/g, '')
-    .replace(/\.+$/g, '')
-    .replace(/\s+/g, ' ')
-    .slice(0, 80);
-}
-
-function normalizeRelPosix(relPath = '') {
-  return String(relPath).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-}
-
-function resolveSafeNotePath(relPath) {
-  const clean = normalizeRelPosix(relPath);
-  if (!clean || clean.includes('..')) throw new Error('非法的笔记路径');
-  const full = path.resolve(NOTES_DIR, clean);
-  if (!full.startsWith(NOTES_DIR + path.sep) && full !== NOTES_DIR) {
-    throw new Error('非法的笔记路径');
-  }
-  return { clean, full };
-}
-
-function parseInlineArray(raw = '') {
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const inner = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
-  return inner
-    .split(/[,，]/)
-    .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
-    .filter(Boolean);
-}
-
-function parseNoteMarkdown(relPath, raw, mtimeIso = '') {
-  const cleanId = normalizeRelPosix(relPath);
-  const parts = cleanId.split('/');
-  const filename = parts[parts.length - 1];
-  const folder = parts.length > 1 ? parts.slice(0, -1).join('/') : '未分类';
-
-  let meta = {
-    title: '',
-    tags: [],
-    linkedArticles: [],
-    createdAt: '',
-    updatedAt: '',
-  };
-  let body = raw;
-
-  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (fmMatch) {
-    const fmBlock = fmMatch[1];
-    body = fmMatch[2];
-    for (const line of fmBlock.split(/\r?\n/)) {
-      const m = line.match(/^([A-Za-z0-9_]+)\s*:\s*(.*)$/);
-      if (!m) continue;
-      const key = m[1].trim();
-      const val = m[2].trim();
-      if (key === 'title') meta.title = val.replace(/^['"]|['"]$/g, '');
-      else if (key === 'tags') meta.tags = parseInlineArray(val);
-      else if (key === 'linkedArticles') meta.linkedArticles = parseInlineArray(val);
-      else if (key === 'createdAt') meta.createdAt = val.replace(/^['"]|['"]$/g, '');
-      else if (key === 'updatedAt') meta.updatedAt = val.replace(/^['"]|['"]$/g, '');
-    }
-  }
-
-  if (!meta.title) {
-    const h1 = body.match(/^#\s+(.+)$/m);
-    meta.title = h1 ? h1[1].trim() : filename.replace(/\.md$/i, '');
-  }
-
-  const fallbackDate = (mtimeIso || new Date().toISOString()).slice(0, 10);
-  if (!meta.createdAt) meta.createdAt = fallbackDate;
-  if (!meta.updatedAt) meta.updatedAt = fallbackDate;
-
-  const plainBody = body
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
-    .replace(/[#>*`~\[\]()]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const excerpt = plainBody.length > 110 ? plainBody.slice(0, 110) + '…' : plainBody;
-  const cnChars = (body.match(/[\u4e00-\u9fff]/g) || []).length;
-  const enWords = (body.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9]+/g) || []).length;
-
-  return {
-    id: cleanId,
-    folder,
-    filename,
-    title: meta.title,
-    tags: meta.tags,
-    linkedArticles: meta.linkedArticles,
-    createdAt: meta.createdAt,
-    updatedAt: meta.updatedAt,
-    excerpt,
-    wordCount: cnChars + enWords,
-    searchText: `${meta.title} ${folder} ${meta.tags.join(' ')} ${plainBody.slice(0, 600)}`.toLowerCase(),
-    body: body.replace(/^\r?\n/, ''),
-  };
-}
-
-function serializeNoteMarkdown({ title, tags = [], linkedArticles = [], createdAt, updatedAt }, body = '') {
-  const today = new Date().toISOString().slice(0, 10);
-  const safeTitle = String(title || '未命名笔记').replace(/\r?\n/g, ' ').trim();
-  const cleanTags = [...new Set((tags || []).map((t) => String(t).trim()).filter(Boolean))];
-  const cleanLinks = [...new Set((linkedArticles || []).map((l) => String(l).trim()).filter(Boolean))];
-  const lines = [
-    '---',
-    `title: ${safeTitle}`,
-    `tags: [${cleanTags.join(', ')}]`,
-    `linkedArticles: [${cleanLinks.join(', ')}]`,
-    `createdAt: ${createdAt || today}`,
-    `updatedAt: ${updatedAt || today}`,
-    '---',
-    '',
-    String(body || '').replace(/^\r?\n/, ''),
-  ];
-  return lines.join('\n').replace(/\n*$/, '\n');
-}
-
-async function scanNotesLibrary() {
-  await fs.mkdir(NOTES_DIR, { recursive: true });
-  const folders = [];
-  const notes = [];
-
-  async function walk(currentDir, relPrefix = '') {
-    const entries = await fs.readdir(currentDir, { withFileTypes: true });
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue;
-      const full = path.join(currentDir, entry.name);
-      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        folders.push(rel);
-        await walk(full, rel);
-      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-        const [raw, stat] = await Promise.all([fs.readFile(full, 'utf-8'), fs.stat(full)]);
-        const parsed = parseNoteMarkdown(rel, raw, stat.mtime.toISOString());
-        notes.push({
-          id: parsed.id,
-          folder: parsed.folder,
-          filename: parsed.filename,
-          title: parsed.title,
-          tags: parsed.tags,
-          linkedArticles: parsed.linkedArticles,
-          createdAt: parsed.createdAt,
-          updatedAt: parsed.updatedAt,
-          excerpt: parsed.excerpt,
-          wordCount: parsed.wordCount,
-          searchText: parsed.searchText,
-          mtimeMs: stat.mtimeMs,
-        });
-      }
-    }
-  }
-
-  await walk(NOTES_DIR);
-  notes.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '') || b.mtimeMs - a.mtimeMs);
-
-  const tagMap = new Map();
-  const backlinksByArticle = {};
-  for (const n of notes) {
-    for (const t of n.tags) {
-      tagMap.set(t, (tagMap.get(t) || 0) + 1);
-    }
-    for (const slug of n.linkedArticles) {
-      if (!backlinksByArticle[slug]) backlinksByArticle[slug] = [];
-      backlinksByArticle[slug].push({
-        id: n.id,
-        title: n.title,
-        folder: n.folder,
-        updatedAt: n.updatedAt,
-      });
-    }
-  }
-
-  const allTags = [...tagMap.entries()]
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
-
-  return { folders, notes, allTags, backlinksByArticle };
-}
-
-async function createNoteFile({ folder = '灵感速记', title = '未命名笔记', tags = [], linkedArticles = [], body = '' }) {
-  const cleanFolderParts = normalizeRelPosix(folder)
-    .split('/')
-    .map(sanitizePathSegment)
-    .filter(Boolean);
-  const safeFolder = cleanFolderParts.length ? cleanFolderParts.join('/') : '灵感速记';
-  const targetDir = resolveSafeNotePath(safeFolder).full;
-  await fs.mkdir(targetDir, { recursive: true });
-
-  const baseName = sanitizePathSegment(title) || `笔记-${new Date().toISOString().slice(0, 10)}`;
-  let filename = `${baseName}.md`;
-  let counter = 2;
-  while (true) {
-    try {
-      await fs.access(path.join(targetDir, filename));
-      filename = `${baseName}-${counter}.md`;
-      counter++;
-    } catch {
-      break;
-    }
-  }
-
-  const relId = `${safeFolder}/${filename}`;
-  const today = new Date().toISOString().slice(0, 10);
-  const content = serializeNoteMarkdown(
-    { title: title.trim() || baseName, tags, linkedArticles, createdAt: today, updatedAt: today },
-    body || `# ${title.trim() || baseName}\n\n`
-  );
-  await fs.writeFile(path.join(targetDir, filename), content, 'utf-8');
-  return parseNoteMarkdown(relId, content, new Date().toISOString());
-}
-
-async function saveNoteFile({ id, newFolder, title, tags = [], linkedArticles = [], body = '' }) {
-  const { clean: oldId, full: oldFull } = resolveSafeNotePath(id);
-  const oldRaw = await fs.readFile(oldFull, 'utf-8');
-  const oldParsed = parseNoteMarkdown(oldId, oldRaw);
-
-  const today = new Date().toISOString().slice(0, 10);
-  const finalTitle = (title || oldParsed.title || '未命名笔记').trim();
-  const content = serializeNoteMarkdown(
-    {
-      title: finalTitle,
-      tags,
-      linkedArticles,
-      createdAt: oldParsed.createdAt || today,
-      updatedAt: today,
-    },
-    body
-  );
-
-  let targetId = oldId;
-  let targetFull = oldFull;
-
-  const cleanNewFolder = newFolder
-    ? normalizeRelPosix(newFolder)
-        .split('/')
-        .map(sanitizePathSegment)
-        .filter(Boolean)
-        .join('/')
-    : oldParsed.folder;
-
-  if (cleanNewFolder && cleanNewFolder !== oldParsed.folder) {
-    const destDir = resolveSafeNotePath(cleanNewFolder).full;
-    await fs.mkdir(destDir, { recursive: true });
-    let destName = oldParsed.filename;
-    let counter = 2;
-    while (true) {
-      const candidate = path.join(destDir, destName);
-      if (candidate === oldFull) break;
-      try {
-        await fs.access(candidate);
-        destName = `${oldParsed.filename.replace(/\.md$/i, '')}-${counter}.md`;
-        counter++;
-      } catch {
-        break;
-      }
-    }
-    targetId = `${cleanNewFolder}/${destName}`;
-    targetFull = path.join(destDir, destName);
-    await fs.writeFile(targetFull, content, 'utf-8');
-    if (targetFull !== oldFull) {
-      await fs.unlink(oldFull);
-    }
-  } else {
-    await fs.writeFile(targetFull, content, 'utf-8');
-  }
-
-  return parseNoteMarkdown(targetId, content, new Date().toISOString());
-}
-
-async function saveUploadedImage({ filename = 'image.png', mimeType = '', dataBase64 = '', noteFolder = '' }) {
-  await fs.mkdir(ASSETS_DIR, { recursive: true });
-  const cleaned = String(dataBase64).replace(/^data:[^;]+;base64,/, '');
-  const buffer = Buffer.from(cleaned, 'base64');
-  if (!buffer.length) throw new Error('图片数据为空');
-  if (buffer.length > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10MB');
-
-  const mimeExtMap = {
-    'image/png': '.png',
-    'image/jpeg': '.jpg',
-    'image/jpg': '.jpg',
-    'image/gif': '.gif',
-    'image/webp': '.webp',
-    'image/svg+xml': '.svg',
-  };
-  let ext = mimeExtMap[mimeType.toLowerCase()] || path.extname(filename).toLowerCase() || '.png';
-  if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(ext)) ext = '.png';
-
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  const rand = Math.random().toString(36).slice(2, 6);
-  const outName = `img-${stamp}-${rand}${ext}`;
-  await fs.writeFile(path.join(ASSETS_DIR, outName), buffer);
-
-  // Relative path for GitHub & standard Markdown editors (notes/<folder>/file.md -> ../../assets/...)
-  const depth = noteFolder ? normalizeRelPosix(noteFolder).split('/').filter(Boolean).length + 1 : 2;
-  const relPrefix = '../'.repeat(depth);
-  return {
-    filename: outName,
-    url: `/assets/${outName}`,
-    markdownPath: `${relPrefix}assets/${outName}`,
-  };
-}
-
 // ---------------- Data Aggregation ----------------
 
 function computeStreakDays(dates) {
@@ -834,11 +519,10 @@ function matchDomainCanonical(rawDomain, canonicalDomains) {
 }
 
 async function buildOverview() {
-  const [profileRaw, logRaw, state, notesLibrary] = await Promise.all([
+  const [profileRaw, logRaw, state] = await Promise.all([
     fs.readFile(PROFILE_PATH, 'utf-8').catch(() => ''),
     fs.readFile(LOG_PATH, 'utf-8').catch(() => ''),
     readState(),
-    scanNotesLibrary(),
   ]);
 
   const profile = parseProfileMarkdown(profileRaw);
@@ -885,7 +569,6 @@ async function buildOverview() {
       quizCount: parsed.quiz.questions.length,
       answeredCount,
       notesCount: userState?.notes?.length || 0,
-      backlinksCount: (notesLibrary.backlinksByArticle[parsed.slug] || []).length,
       readingProgress: userState?.readingProgress || 0,
     });
   }
@@ -913,11 +596,9 @@ async function buildOverview() {
     profile,
     logs,
     articles,
-    notesLibrary,
     preferences: state.preferences || {},
     stats: {
       totalArticles: articles.length,
-      totalNotes: notesLibrary.notes.length,
       completedQuizzes,
       masteredCount,
       streakDays: computeStreakDays(articles.map((a) => a.date)),
@@ -933,12 +614,11 @@ async function getArticleDetail(slug) {
   const filename = `${safeSlug}.md`;
   const fullPath = path.join(ARTICLES_DIR, filename);
 
-  const [raw, profileRaw, logRaw, state, notesLibrary] = await Promise.all([
+  const [raw, profileRaw, logRaw, state] = await Promise.all([
     fs.readFile(fullPath, 'utf-8'),
     fs.readFile(PROFILE_PATH, 'utf-8').catch(() => ''),
     fs.readFile(LOG_PATH, 'utf-8').catch(() => ''),
     readState(),
-    scanNotesLibrary(),
   ]);
 
   const parsed = parseArticleMarkdown(filename, raw);
@@ -962,7 +642,6 @@ async function getArticleDetail(slug) {
     domainDisplay: parsed.domain || canonicalDomain,
     concepts: logEntry?.concepts || [],
     status: logEntry?.status || userState.masteryStatus || '待作答',
-    backlinks: notesLibrary.backlinksByArticle[safeSlug] || [],
     logEntry,
     userState,
   };
@@ -1206,32 +885,6 @@ async function parseJsonBody(req) {
 
 async function serveStatic(res, reqPath) {
   let cleanPath = decodeURIComponent(reqPath.split('?')[0]);
-
-  // Serve uploaded/pasted note images from ROOT_DIR/assets
-  if (cleanPath.startsWith('/assets/')) {
-    const assetName = cleanPath.slice('/assets/'.length);
-    const assetTarget = path.resolve(ASSETS_DIR, assetName);
-    if (!assetTarget.startsWith(ASSETS_DIR + path.sep)) {
-      res.writeHead(403);
-      res.end('Forbidden');
-      return;
-    }
-    try {
-      const content = await fs.readFile(assetTarget);
-      const ext = path.extname(assetTarget).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': 'public, max-age=3600',
-      });
-      res.end(content);
-      return;
-    } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Asset Not Found');
-      return;
-    }
-  }
-
   if (cleanPath === '/' || cleanPath === '') cleanPath = '/index.html';
   const target = path.resolve(PUBLIC_DIR, '.' + cleanPath);
   if (!target.startsWith(PUBLIC_DIR)) {
@@ -1281,78 +934,6 @@ const server = http.createServer(async (req, res) => {
       } catch {
         return sendJson(res, 404, { error: '未找到对应文章' });
       }
-    }
-
-    // Personal Knowledge Base Notes & Folders & Image Uploads
-    if (method === 'GET' && pathname === '/api/notes/item') {
-      const id = urlObj.searchParams.get('id') || '';
-      try {
-        const { clean, full } = resolveSafeNotePath(id);
-        const [raw, stat] = await Promise.all([fs.readFile(full, 'utf-8'), fs.stat(full)]);
-        return sendJson(res, 200, parseNoteMarkdown(clean, raw, stat.mtime.toISOString()));
-      } catch {
-        return sendJson(res, 404, { error: '未找到对应笔记文件' });
-      }
-    }
-
-    if (method === 'POST' && pathname === '/api/notes/create') {
-      const body = await parseJsonBody(req);
-      const created = await createNoteFile(body);
-      const gitSync = body.syncGit ? await maybeAutoSyncGit(`notes: 新建笔记《${created.title}》`) : null;
-      return sendJson(res, 200, { ok: true, note: created, gitSync });
-    }
-
-    if (method === 'POST' && pathname === '/api/notes/save') {
-      const body = await parseJsonBody(req);
-      if (!body.id) return sendJson(res, 400, { error: '缺少笔记路径 id' });
-      const saved = await saveNoteFile(body);
-      const gitSync = body.syncGit ? await maybeAutoSyncGit(`notes: 更新笔记《${saved.title}》`) : null;
-      return sendJson(res, 200, { ok: true, note: saved, gitSync });
-    }
-
-    if (method === 'DELETE' && pathname === '/api/notes/item') {
-      const id = urlObj.searchParams.get('id') || '';
-      const { full } = resolveSafeNotePath(id);
-      await fs.unlink(full);
-      const gitSync = await maybeAutoSyncGit('notes: 删除笔记');
-      return sendJson(res, 200, { ok: true, gitSync });
-    }
-
-    if (method === 'POST' && pathname === '/api/notes/folders') {
-      const body = await parseJsonBody(req);
-      const parts = normalizeRelPosix(body.name || '')
-        .split('/')
-        .map(sanitizePathSegment)
-        .filter(Boolean);
-      if (!parts.length) return sendJson(res, 400, { error: '请输入有效的目录名称' });
-      const folderRel = parts.join('/');
-      const { full } = resolveSafeNotePath(folderRel);
-      await fs.mkdir(full, { recursive: true });
-      const keepFile = path.join(full, '.gitkeep');
-      try {
-        await fs.access(keepFile);
-      } catch {
-        await fs.writeFile(keepFile, '', 'utf-8');
-      }
-      return sendJson(res, 200, { ok: true, folder: folderRel });
-    }
-
-    if (method === 'DELETE' && pathname === '/api/notes/folders') {
-      const body = await parseJsonBody(req);
-      const { clean, full } = resolveSafeNotePath(body.name || '');
-      const entries = await fs.readdir(full);
-      const realFiles = entries.filter((e) => !e.startsWith('.'));
-      if (realFiles.length > 0) {
-        return sendJson(res, 400, { error: `目录「${clean}」内还有 ${realFiles.length} 个文件或子目录，请先移走或删除后再删目录` });
-      }
-      await fs.rm(full, { recursive: true, force: true });
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (method === 'POST' && pathname === '/api/assets/upload') {
-      const body = await parseJsonBody(req);
-      const uploaded = await saveUploadedImage(body);
-      return sendJson(res, 200, { ok: true, ...uploaded });
     }
 
     // Git status & sync endpoints

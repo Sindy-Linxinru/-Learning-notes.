@@ -1,6 +1,11 @@
 # 本地个人答题草稿、随笔与界面偏好（不纳入公开同步）
 app/data/
 
+# Obsidian 本地窗口布局与临时缓存（避免频繁产生无意义 Git 变更）
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/cache
+
 # 系统与临时文件
 .DS_Store
 Thumbs.db
