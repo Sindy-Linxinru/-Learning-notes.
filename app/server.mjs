@@ -47,12 +47,12 @@ async function readState() {
     return {
       articles: parsed.articles || {},
       preferences: {
-        autoGitSync: true,
+        autoGitSync: false,
         ...(parsed.preferences || {}),
       },
     };
   } catch {
-    return { articles: {}, preferences: { autoGitSync: true } };
+    return { articles: {}, preferences: { autoGitSync: false } };
   }
 }
 
@@ -671,7 +671,7 @@ function formatLocalTimestamp() {
 
 async function getGitStatus() {
   const state = await readState();
-  const autoSync = state.preferences?.autoGitSync !== false;
+  const autoSync = state.preferences?.autoGitSync === true;
 
   try {
     await fs.access(path.join(ROOT_DIR, '.git'));
@@ -854,7 +854,7 @@ async function syncGit({ reason = '', customMessage = '' } = {}) {
 
 async function maybeAutoSyncGit(reason) {
   const state = await readState();
-  if (state.preferences?.autoGitSync === false) {
+  if (state.preferences?.autoGitSync !== true) {
     return { skipped: true };
   }
   try {

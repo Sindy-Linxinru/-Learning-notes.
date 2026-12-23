@@ -366,7 +366,7 @@ function renderGitModalContent(gs) {
   if (document.activeElement !== remoteInput) {
     remoteInput.value = gs.remoteUrl || '';
   }
-  autoToggle.checked = gs.autoSync !== false;
+  autoToggle.checked = gs.autoSync === true;
 
   const lastCommitHtml = gs.lastCommit
     ? `最近提交：<code>${escapeHtml(gs.lastCommit.hash)}</code> ${escapeHtml(gs.lastCommit.message)}（${escapeHtml(gs.lastCommit.date)}）`
