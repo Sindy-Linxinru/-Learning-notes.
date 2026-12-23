@@ -30,6 +30,7 @@
 
 ## 推荐日常协作方式
 
+- **手机 / 任意电脑随时看 · 在线精读版（GitHub Pages）**：直接打开公网网址 [https://sindy-linxinru.github.io/-Learning-notes./](https://sindy-linxinru.github.io/-Learning-notes./) （免费无额度限制，每次推送 `main` 分支后由 GitHub Actions 自动更新；已适配手机端抽屉目录与答题草稿本地缓存，同样支持一键复制发给 AI 批改）。
 - **早晨 5–8 分钟 · 本地网页精读与答题**：在本地双击 [启动认知工作台.bat](启动认知工作台.bat)（或运行 `node app/server.mjs`），浏览器会自动打开本地地址 [http://127.0.0.1:3456](http://127.0.0.1:3456) （仅限本机服务启动后访问），沉浸式阅读当日精读并在右侧分栏作答 3 道检验题；支持**一键复制「发给 AI 批改」提示词**，以及将掌握度、难度校准与「待探索线索」直接写回本地 Markdown。
 - **平时整理读书笔记与复盘 · Obsidian**：用 Obsidian 直接打开本文件夹作为仓库（Vault）：
   - 在 Obsidian 设置中将「模板文件夹」设为 `templates`，将「附件存放路径」设为 `assets`；

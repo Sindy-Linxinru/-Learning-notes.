@@ -41,11 +41,12 @@
     </nav>
 
     <div class="header-right">
-      <button id="btnGitSync" class="icon-btn git-btn" title="查看 Git 状态并一键提交推送到远程仓库">
+      <span id="staticModeBadge" class="tag-soft static-only-badge" hidden title="GitHub Pages 公网在线精读版">☁ 在线精读</span>
+      <button id="btnGitSync" class="icon-btn git-btn local-only" title="查看 Git 状态并一键提交推送到远程仓库">
         <span class="git-dot" id="gitStatusDot"></span>
         <span class="btn-label" id="gitStatusLabel">Git 同步</span>
       </button>
-      <button id="btnRefresh" class="icon-btn" title="重新扫描本地 Markdown 文件">
+      <button id="btnRefresh" class="icon-btn local-only" title="重新扫描本地 Markdown 文件">
         <span class="btn-ico">↻</span><span class="btn-label">同步本地</span>
       </button>
       <button id="btnTheme" class="icon-btn" title="切换护眼模式（宣纸 / 羊皮纸 / 暗夜）">
@@ -320,6 +321,9 @@
       </div>
     </section>
   </main>
+
+  <!-- Mobile Slide-Over Drawer Backdrop -->
+  <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
 
   <!-- Selection Floating Action for Highlight -> Note -->
   <button id="selectionQuoteBtn" class="selection-quote-btn" hidden>❝ 摘录为随笔</button>

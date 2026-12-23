@@ -2,6 +2,29 @@
    每日认知拓展 · ZPD 精读与答题工作台 Client App
    ========================================================================== */
 
+const IS_STATIC =
+  document.querySelector('meta[name="app-mode"]')?.getAttribute('content') === 'static';
+const LOCAL_STORAGE_KEY = 'zpd_online_reader_state_v1';
+
+const isMobileViewport = () => window.innerWidth <= 920;
+
+function readLocalStaticState() {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return { articles: {}, preferences: {} };
+    const parsed = JSON.parse(raw);
+    return { articles: parsed.articles || {}, preferences: parsed.preferences || {} };
+  } catch {
+    return { articles: {}, preferences: {} };
+  }
+}
+
+function writeLocalStaticState(next) {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+}
+
 const DOMAIN_PALETTE = [
   '#B55033', // terracotta
   '#396A57', // sage
@@ -313,6 +336,16 @@ function applyFontIndex(idx) {
 }
 
 function savePreferences() {
+  if (IS_STATIC) {
+    const st = readLocalStaticState();
+    st.preferences = {
+      ...(st.preferences || {}),
+      theme: THEMES[state.themeIndex].id,
+      fontIndex: state.fontIndex,
+    };
+    writeLocalStaticState(st);
+    return;
+  }
   apiFetch('/api/preferences', {
     method: 'POST',
     body: JSON.stringify({
@@ -325,6 +358,7 @@ function savePreferences() {
 // ---------------- Data Loading & Routing ----------------
 
 async function loadGitStatus() {
+  if (IS_STATIC) return;
   try {
     const gs = await apiFetch('/api/git/status');
     state.gitStatus = gs;
@@ -399,7 +433,16 @@ function formatGitSyncToast(baseMsg, gitSync) {
 }
 
 async function loadOverview(keepArticle = true) {
-  const data = await apiFetch('/api/overview');
+  let data;
+  if (IS_STATIC) {
+    const res = await fetch(`./static-data/overview.json?t=${Date.now()}`);
+    if (!res.ok) throw new Error(`读取在线精读索引失败 (${res.status})`);
+    data = await res.json();
+    const localSt = readLocalStaticState();
+    data.preferences = { ...(data.preferences || {}), ...(localSt.preferences || {}) };
+  } else {
+    data = await apiFetch('/api/overview');
+  }
   state.overview = data;
 
   if (data.preferences?.theme && !state._prefsLoaded) {
@@ -428,7 +471,18 @@ async function loadOverview(keepArticle = true) {
 }
 
 async function loadArticle(slug) {
-  const detail = await apiFetch(`/api/articles/${encodeURIComponent(slug)}`);
+  let detail;
+  if (IS_STATIC) {
+    const res = await fetch(`./static-data/articles/${encodeURIComponent(slug)}.json?t=${Date.now()}`);
+    if (!res.ok) throw new Error(`读取文章失败 (${res.status})`);
+    detail = await res.json();
+    const localSt = readLocalStaticState();
+    if (localSt.articles?.[slug]) {
+      detail.userState = { ...detail.userState, ...localSt.articles[slug] };
+    }
+  } else {
+    detail = await apiFetch(`/api/articles/${encodeURIComponent(slug)}`);
+  }
   state.currentArticle = detail;
   renderArticleContent(detail);
   renderArticleSidebar();
@@ -569,6 +623,10 @@ function renderArticleSidebar() {
         state.expandActiveSubToc = true;
         updateSubTocToggleLabel();
         loadArticle(slug);
+        if (isMobileViewport()) {
+          state.hideSidebar = true;
+          updateReaderLayoutClasses();
+        }
       }
     });
   });
@@ -578,6 +636,10 @@ function renderArticleSidebar() {
       e.preventDefault();
       const target = document.getElementById(link.dataset.target);
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (isMobileViewport()) {
+        state.hideSidebar = true;
+        updateReaderLayoutClasses();
+      }
     });
   });
 
@@ -705,23 +767,35 @@ async function saveNewReadingNote() {
     createdAt: new Date().toLocaleString('zh-CN', { hour12: false }),
   });
 
-  await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
-    method: 'POST',
-    body: JSON.stringify({ notes }),
-  });
+  if (IS_STATIC) {
+    const st = readLocalStaticState();
+    st.articles[article.slug] = { ...(st.articles[article.slug] || {}), notes };
+    writeLocalStaticState(st);
+  } else {
+    await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    });
+  }
   article.userState.notes = notes;
   state.selectedQuote = '';
   renderArticleContent(article);
-  showToast('随笔已保存到本地');
+  showToast(IS_STATIC ? '随笔已保存在本机浏览器' : '随笔已保存到本地');
 }
 
 async function deleteReadingNote(idx) {
   const article = state.currentArticle;
   const notes = (article.userState?.notes || []).filter((_, i) => i !== idx);
-  await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
-    method: 'POST',
-    body: JSON.stringify({ notes }),
-  });
+  if (IS_STATIC) {
+    const st = readLocalStaticState();
+    st.articles[article.slug] = { ...(st.articles[article.slug] || {}), notes };
+    writeLocalStaticState(st);
+  } else {
+    await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    });
+  }
   article.userState.notes = notes;
   renderArticleContent(article);
   showToast('已删除该条随笔');
@@ -754,6 +828,12 @@ function updateReaderLayoutClasses() {
   layout.classList.toggle('hide-quiz', state.hideQuiz);
   $('#btnToggleQuiz').classList.toggle('active', !state.hideQuiz);
   $('#btnFocusMode').classList.toggle('active', state.hideSidebar && state.hideQuiz);
+
+  const backdrop = $('#drawerBackdrop');
+  if (backdrop) {
+    const showBackdrop = isMobileViewport() && (!state.hideSidebar || !state.hideQuiz);
+    backdrop.hidden = !showBackdrop;
+  }
 }
 
 // ---------------- VIEW 1 (Right Pane): Quiz Workbench ----------------
@@ -829,7 +909,15 @@ function renderQuizWorkbench(article) {
       </button>
     </div>
 
-    <div class="mastery-sync-panel">
+    ${
+      IS_STATIC
+        ? `<div class="mastery-sync-panel">
+            <h4>在线精读版提示</h4>
+            <p class="panel-desc" style="margin-bottom:0;">
+              当前运行在 GitHub Pages 公网精读版，你的作答草稿已自动保存在本设备浏览器中。点上方按钮即可复制答案发给 AI 批改；如需将掌握度与难度写回本地 <code>learning-log.md</code>，可在电脑端本地工作台或直接让 AI 在对话里同步。
+            </p>
+          </div>`
+        : `<div class="mastery-sync-panel">
       <h4>登记掌握度 & 同步台账</h4>
       <p class="panel-desc">核对或由 AI 批改完毕后，一键将掌握状态写回 <code>learning-log.md</code> 与 <code>profile.md</code>。</p>
 
@@ -877,7 +965,8 @@ function renderQuizWorkbench(article) {
       <button type="button" class="secondary-btn" id="btnSyncMastery" style="width:100%;">
         ✓ 写回 learning-log.md 与 profile.md
       </button>
-    </div>
+    </div>`
+    }
   `;
 
   // Bind multiple choice selection
@@ -924,8 +1013,8 @@ function renderQuizWorkbench(article) {
     });
   });
 
-  // Bind sync mastery
-  $('#btnSyncMastery').addEventListener('click', async () => {
+  // Bind sync mastery (local mode only)
+  $('#btnSyncMastery')?.addEventListener('click', async () => {
     const statusText = $('#masteryStatusInput').value.trim();
     if (!statusText) {
       showToast('请先选择或填写掌握度状态', 'error');
@@ -959,13 +1048,24 @@ function scheduleSaveQuizDraft() {
     const article = state.currentArticle;
     if (!article) return;
     try {
-      await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
-        method: 'POST',
-        body: JSON.stringify({
+      if (IS_STATIC) {
+        const st = readLocalStaticState();
+        st.articles[article.slug] = {
+          ...(st.articles[article.slug] || {}),
           answers: article.userState.answers || {},
           choices: article.userState.choices || {},
-        }),
-      });
+          updatedAt: new Date().toISOString(),
+        };
+        writeLocalStaticState(st);
+      } else {
+        await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
+          method: 'POST',
+          body: JSON.stringify({
+            answers: article.userState.answers || {},
+            choices: article.userState.choices || {},
+          }),
+        });
+      }
       const timeStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
       $('#quizSaveStatus').textContent = `已自动保存于 ${timeStr}`;
     } catch {
@@ -1556,13 +1656,13 @@ function renderGraphInspector(node) {
         出自精读文章《${escapeHtml(node.articleTitle)}》，隶属「${escapeHtml(node.domain)}」。
       </p>
       <button class="primary-btn" id="btnConceptOpen" style="width:100%;margin-bottom:8px;">回看原文章节 →</button>
-      <button class="secondary-btn" id="btnConceptExtend" style="width:100%;">+ 基于此概念添加延伸线索</button>
+      ${IS_STATIC ? '' : '<button class="secondary-btn" id="btnConceptExtend" style="width:100%;">+ 基于此概念添加延伸线索</button>'}
     `;
     $('#btnConceptOpen').addEventListener('click', async () => {
       await loadArticle(node.articleSlug);
       switchView('reader');
     });
-    $('#btnConceptExtend').addEventListener('click', async () => {
+    $('#btnConceptExtend')?.addEventListener('click', async () => {
       await apiFetch('/api/profile/clues', {
         method: 'POST',
         body: JSON.stringify({
@@ -1586,9 +1686,13 @@ function renderGraphInspector(node) {
     <p style="font-size:13.2px;color:var(--ink-secondary);line-height:1.65;margin:0 0 16px;">
       这是你在 <code>profile.md</code> 中为「${escapeHtml(node.domain)}」预设的下一步探索方向，尚未生成专题精读。
     </p>
-    <button class="primary-btn" id="btnPrioritizeFrontier" style="width:100%;">✦ 加入「待探索线索」优先排期</button>
+    ${
+      IS_STATIC
+        ? `<div class="static-mode-notice">在电脑端本地工作台打开时，可一键将该前沿方向加入 <code>profile.md</code> 优先排期。</div>`
+        : `<button class="primary-btn" id="btnPrioritizeFrontier" style="width:100%;">✦ 加入「待探索线索」优先排期</button>`
+    }
   `;
-  $('#btnPrioritizeFrontier').addEventListener('click', async () => {
+  $('#btnPrioritizeFrontier')?.addEventListener('click', async () => {
     await apiFetch('/api/profile/clues', {
       method: 'POST',
       body: JSON.stringify({
@@ -1616,6 +1720,14 @@ function renderProfileEditor() {
     profile.domains.map((d) => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join('');
   clueDomSel.value = prev;
 
+  if (IS_STATIC) {
+    const form = $('#addClueForm');
+    if (form && !form.dataset.staticReplaced) {
+      form.dataset.staticReplaced = '1';
+      form.innerHTML = `<div class="static-mode-notice">当前为 GitHub Pages <strong>公网只读精读版</strong>。你可以在这里随时查看自己的认知画像、五大领域 ZPD 等级与待探索线索；如需修改并写回本地 <code>profile.md</code>，请在电脑端打开本地工作台操作。</div>`;
+    }
+  }
+
   // Render clues list
   $('#cluesCountBadge').textContent = profile.clues.length;
   const cluesEl = $('#cluesList');
@@ -1634,7 +1746,7 @@ function renderProfileEditor() {
             </div>
             <div class="clue-item-text">${escapeHtml(c.text)}</div>
           </div>
-          <button class="icon-close" data-del-clue="${idx}" title="从 profile.md 移除">✕</button>
+          ${IS_STATIC ? '' : `<button class="icon-close" data-del-clue="${idx}" title="从 profile.md 移除">✕</button>`}
         </div>
       `
       )
@@ -1653,11 +1765,25 @@ function renderProfileEditor() {
     });
   }
 
-  // Render 5 Domain Editors
+  // Render 5 Domain Editors (or clean read-only cards in static mode)
   const editorsEl = $('#profileDomainEditors');
   editorsEl.innerHTML = profile.domains
     .map((d, i) => {
       const color = DOMAIN_PALETTE[i % DOMAIN_PALETTE.length];
+      if (IS_STATIC) {
+        return `
+          <div class="domain-editor-card">
+            <div class="dec-top">
+              <span class="dpi-name">
+                <i class="domain-dot" style="background:${color}; width:9px; height:9px;"></i>
+                ${escapeHtml(d.name)}
+              </span>
+              <span class="level-badge">${escapeHtml(d.level)}</span>
+            </div>
+            <div class="dpi-suggestion">${escapeHtml(d.suggestion)}</div>
+          </div>
+        `;
+      }
       return `
         <div class="domain-editor-card" data-domain-name="${escapeHtml(d.name)}">
           <div class="dec-top">
@@ -1683,7 +1809,7 @@ function renderProfileEditor() {
     })
     .join('');
 
-  editorsEl.querySelectorAll('.domain-editor-card').forEach((card) => {
+  if (!IS_STATIC) editorsEl.querySelectorAll('.domain-editor-card').forEach((card) => {
     const domainName = card.dataset.domainName;
     let chosenLevel = card.querySelector('.level-opt.active')?.dataset.lvl || 'L2';
 
@@ -1844,14 +1970,22 @@ function bindGlobalEvents() {
 
   $('#sidebarSearch').addEventListener('input', renderArticleSidebar);
 
-  // Reader layout toggles
+  // Reader layout toggles (mobile closes opposite drawer automatically)
   $('#btnToggleSidebar').addEventListener('click', () => {
     state.hideSidebar = !state.hideSidebar;
+    if (isMobileViewport() && !state.hideSidebar) state.hideQuiz = true;
     updateReaderLayoutClasses();
   });
 
   $('#btnToggleQuiz').addEventListener('click', () => {
     state.hideQuiz = !state.hideQuiz;
+    if (isMobileViewport() && !state.hideQuiz) state.hideSidebar = true;
+    updateReaderLayoutClasses();
+  });
+
+  $('#drawerBackdrop')?.addEventListener('click', () => {
+    state.hideSidebar = true;
+    state.hideQuiz = true;
     updateReaderLayoutClasses();
   });
 
@@ -2007,6 +2141,16 @@ function bindGlobalEvents() {
 // ---------------- Boot ----------------
 
 window.addEventListener('DOMContentLoaded', async () => {
+  if (IS_STATIC) {
+    document.body.classList.add('static-mode');
+    const badge = $('#staticModeBadge');
+    if (badge) badge.hidden = false;
+  }
+  if (isMobileViewport()) {
+    state.hideSidebar = true;
+    state.hideQuiz = true;
+  }
+  updateReaderLayoutClasses();
   applyTheme('paper');
   applyFontIndex(1);
   bindGlobalEvents();

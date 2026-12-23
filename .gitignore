@@ -1,6 +1,9 @@
 # 本地个人答题草稿、随笔与界面偏好（不纳入公开同步）
 app/data/
 
+# GitHub Pages 本地试构建产物（由 GitHub Actions 自动构建发布）
+dist/
+
 # Obsidian 本地窗口布局与临时缓存（避免频繁产生无意义 Git 变更）
 .obsidian/workspace.json
 .obsidian/workspace-mobile.json

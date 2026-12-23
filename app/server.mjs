@@ -1091,8 +1091,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`\n  每日认知拓展 · ZPD 精读工作台已启动`);
-  console.log(`  访问地址: http://${HOST}:${PORT}`);
-  console.log(`  数据目录: ${ROOT_DIR}\n`);
-});
+export { buildOverview, getArticleDetail };
+
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectRun) {
+  server.listen(PORT, HOST, () => {
+    console.log(`\n  每日认知拓展 · ZPD 精读工作台已启动`);
+    console.log(`  访问地址: http://${HOST}:${PORT}`);
+    console.log(`  数据目录: ${ROOT_DIR}\n`);
+  });
+}
