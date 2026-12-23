@@ -23,9 +23,24 @@ const FONT_STEPS = [
   { size: 19.5, label: '大号' },
 ];
 
+const NOTE_TEMPLATES = {
+  blank: (title) => `# ${title || '未命名笔记'}\n\n`,
+  review: (title) => `# ${title || '产品 / 工作复盘'}\n\n## 1. 背景与目标\n- 核心目标：\n- 关键指标：\n\n## 2. 结果与事实对比\n- 实际产出：\n- 预期偏差：\n\n## 3. 归因分析（做得好 / 待改进）\n> 区分「运气/外部环境」与「可复用的方法论」\n\n- **有效动作**：\n- **核心卡点**：\n\n## 4. 可迁移原则与下一步行动\n- [ ] 行动项 1：\n- [ ] 行动项 2：\n`,
+  reading: (title) => `# ${title || '读书 / 长文精读笔记'}\n\n## 一、核心论点（一句话概括）\n> \n\n## 二、反直觉洞察与关键摘录\n- **洞察 1**：\n- **洞察 2**：\n\n## 三、跨学科联结与质疑\n- 它和我已知的哪个模型相似或冲突？\n- 它的成立边界条件是什么？\n\n## 四、业务与生活实务映射\n- [ ] 可以立刻尝试的一个小实验：\n`,
+  concept: (title) => `# 概念卡片：${title || '核心概念'}\n\n## 1. 一句话定义\n> \n\n## 2. 底层机制 / 公式直觉\n- 触发条件：\n- 因果链条：\n\n## 3. 边界条件与常见误用（反例）\n- 什么时候**不适用**：\n\n## 4. 真实案例与产品映射\n- 案例：\n`,
+  meeting: (title) => `# ${title || '会议 / 灵感速记'}\n\n- **时间**：${new Date().toISOString().slice(0, 10)}\n- **主题 / 场景**：\n\n## 核心结论与灵感\n1. \n2. \n\n## 待办清单\n- [ ] \n- [ ] \n\n## 待深挖的问题\n- \n`,
+};
+
 const state = {
   overview: null,
   currentArticle: null,
+  currentNote: null,
+  kbMode: 'article', // 'article' | 'note'
+  noteViewMode: 'split', // 'edit' | 'split' | 'preview'
+  collapsedFolders: new Set(),
+  selectedKbTag: '',
+  selectedTemplateKey: 'blank',
+  noteSaveTimer: null,
   gitStatus: null,
   activeView: 'reader',
   themeIndex: 0,
@@ -42,6 +57,7 @@ const state = {
   graphFilters: {
     domain: '',
     showConcepts: true,
+    showNotes: true,
     showFrontiers: true,
   },
 };
@@ -268,7 +284,7 @@ function renderMarkdownWithMath(md = '', assignHeadingIds = false) {
     html = html.replaceAll(tok.id, tok.html);
   }
 
-  // Open external links in new tab + assign TOC heading IDs
+  // Open external links in new tab + normalize local relative assets paths + interactive todo checkboxes + TOC IDs
   const temp = document.createElement('div');
   temp.innerHTML = html;
 
@@ -277,6 +293,25 @@ function renderMarkdownWithMath(md = '', assignHeadingIds = false) {
     if (/^https?:\/\//i.test(href)) {
       a.setAttribute('target', '_blank');
       a.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
+
+  // Normalize ../../assets/xxx.png -> /assets/xxx.png for local preview while keeping GitHub-compatible paths in Markdown
+  temp.querySelectorAll('img').forEach((img) => {
+    const src = img.getAttribute('src') || '';
+    const m = src.match(/^(?:\.\.\/)+assets\/(.+)$/);
+    if (m) img.setAttribute('src', `/assets/${m[1]}`);
+  });
+
+  // Enhance GFM task list items
+  let todoIdx = 0;
+  temp.querySelectorAll('li').forEach((li) => {
+    const cb = li.querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
+    if (cb) {
+      cb.removeAttribute('disabled');
+      cb.dataset.todoIdx = String(todoIdx++);
+      li.classList.add('todo-item');
+      if (cb.checked) li.classList.add('done');
     }
   });
 
@@ -415,23 +450,53 @@ async function loadOverview(keepArticle = true) {
   renderProfileEditor();
   loadGitStatus();
 
+  if (keepArticle && state.kbMode === 'note' && state.currentNote?.id) {
+    try {
+      await loadNote(state.currentNote.id, false);
+      return;
+    } catch {
+      state.kbMode = 'article';
+      state.currentNote = null;
+    }
+  }
+
   const targetSlug =
     (keepArticle && state.currentArticle?.slug) ||
     data.stats.latestSlug;
 
   if (targetSlug) {
     await loadArticle(targetSlug);
+  } else if (data.notesLibrary?.notes?.[0]?.id) {
+    await loadNote(data.notesLibrary.notes[0].id);
   } else {
-    $('#articleContainer').innerHTML = `<div class="empty-state">目前 <code>articles/</code> 目录下还没有精读文章。</div>`;
+    $('#articleContainer').innerHTML = `<div class="empty-state">目前知识库还没有文章或笔记，点击左侧「+ 新建笔记」开始记录吧。</div>`;
   }
 }
 
 async function loadArticle(slug) {
   const detail = await apiFetch(`/api/articles/${encodeURIComponent(slug)}`);
   state.currentArticle = detail;
+  state.kbMode = 'article';
+  $('#articleWorkspace').classList.add('active');
+  $('#noteWorkspace').classList.remove('active');
+  updateReaderLayoutClasses();
   renderArticleSidebar();
   renderArticleContent(detail);
   renderQuizWorkbench(detail);
+}
+
+async function loadNote(noteId, focusEditor = false) {
+  const note = await apiFetch(`/api/notes/item?id=${encodeURIComponent(noteId)}`);
+  state.currentNote = note;
+  state.kbMode = 'note';
+  $('#articleWorkspace').classList.remove('active');
+  $('#noteWorkspace').classList.add('active');
+  updateReaderLayoutClasses();
+  renderArticleSidebar();
+  renderNoteStudio(note);
+  if (focusEditor) {
+    setTimeout(() => $('#noteMarkdownInput')?.focus(), 80);
+  }
 }
 
 function switchView(viewId) {
@@ -458,10 +523,38 @@ function switchView(viewId) {
 
 function renderArticleSidebar() {
   const articles = state.overview?.articles || [];
-  $('#articleCountBadge').textContent = articles.length;
-  const query = ($('#sidebarSearch')?.value || '').trim().toLowerCase();
+  const notesLib = state.overview?.notesLibrary || { folders: [], notes: [], allTags: [] };
+  const notes = notesLib.notes || [];
+  const folders = notesLib.folders || [];
+  $('#articleCountBadge').textContent = articles.length + notes.length;
 
-  const filtered = articles.filter((a) => {
+  const query = ($('#sidebarSearch')?.value || '').trim().toLowerCase();
+  const activeTag = state.selectedKbTag;
+
+  // Render tag filter chips
+  const tagStrip = $('#kbTagStrip');
+  if (notesLib.allTags?.length) {
+    tagStrip.innerHTML =
+      `<button type="button" class="kb-tag-chip ${!activeTag ? 'active' : ''}" data-kb-tag="">全部</button>` +
+      notesLib.allTags
+        .slice(0, 10)
+        .map(
+          (t) =>
+            `<button type="button" class="kb-tag-chip ${activeTag === t.tag ? 'active' : ''}" data-kb-tag="${escapeHtml(t.tag)}">#${escapeHtml(t.tag)} (${t.count})</button>`
+        )
+        .join('');
+    tagStrip.querySelectorAll('[data-kb-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedKbTag = btn.dataset.kbTag;
+        renderArticleSidebar();
+      });
+    });
+  } else {
+    tagStrip.innerHTML = '';
+  }
+
+  const filteredArticles = articles.filter((a) => {
+    if (activeTag) return false; // tags apply to personal notes
     if (!query) return true;
     return (
       a.title.toLowerCase().includes(query) ||
@@ -470,37 +563,157 @@ function renderArticleSidebar() {
     );
   });
 
-  const listEl = $('#articleList');
-  if (filtered.length === 0) {
-    listEl.innerHTML = `<div class="empty-state">无匹配文章</div>`;
-    return;
+  const filteredNotes = notes.filter((n) => {
+    if (activeTag && !(n.tags || []).includes(activeTag)) return false;
+    if (!query) return true;
+    return (n.searchText || '').includes(query) || n.title.toLowerCase().includes(query);
+  });
+
+  const treeEl = $('#kbTreeContainer');
+  const sections = [];
+
+  // 1. Daily ZPD Articles Folder
+  if (!activeTag) {
+    const collapsed = state.collapsedFolders.has('__articles__') ? 'collapsed' : '';
+    const artHtml = filteredArticles.length
+      ? filteredArticles
+          .map((a) => {
+            const active = state.kbMode === 'article' && state.currentArticle?.slug === a.slug ? 'active' : '';
+            const color = getDomainColor(a.domain);
+            return `
+              <button class="article-nav-item ${active}" data-slug="${escapeHtml(a.slug)}">
+                <div class="ani-top">
+                  <span>${escapeHtml(a.date)}</span>
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    ${a.backlinksCount ? `<span class="badge-mini" title="关联了 ${a.backlinksCount} 篇个人笔记">🔗${a.backlinksCount}</span>` : ''}
+                    <span class="level-badge">${escapeHtml(a.level)}</span>
+                  </div>
+                </div>
+                <div class="ani-title">${escapeHtml(a.title)}</div>
+                <div class="ani-foot">
+                  <span class="domain-dot-label">
+                    <i class="domain-dot" style="background:${color}"></i>
+                    <span>${escapeHtml(a.domain.split('、')[0])}</span>
+                  </span>
+                  ${renderStatusBadge(a.status)}
+                </div>
+              </button>
+            `;
+          })
+          .join('')
+      : `<div class="kb-empty-folder">无匹配的精读文章</div>`;
+
+    sections.push(`
+      <div class="kb-folder-group ${collapsed}" data-folder-key="__articles__">
+        <div class="kb-folder-head" data-toggle-folder="__articles__">
+          <span class="kb-folder-title">
+            <span class="kb-folder-caret">▾</span>
+            <span>📖 每日精读</span>
+          </span>
+          <span class="badge-mini">${filteredArticles.length}</span>
+        </div>
+        <div class="kb-folder-children">${artHtml}</div>
+      </div>
+    `);
   }
 
-  listEl.innerHTML = filtered
-    .map((a) => {
-      const active = state.currentArticle?.slug === a.slug ? 'active' : '';
-      const color = getDomainColor(a.domain);
-      return `
-        <button class="article-nav-item ${active}" data-slug="${escapeHtml(a.slug)}">
-          <div class="ani-top">
-            <span>${escapeHtml(a.date)}</span>
-            <span class="level-badge">${escapeHtml(a.level)}</span>
-          </div>
-          <div class="ani-title">${escapeHtml(a.title)}</div>
-          <div class="ani-foot">
-            <span class="domain-dot-label">
-              <i class="domain-dot" style="background:${color}"></i>
-              <span>${escapeHtml(a.domain.split('、')[0])}</span>
-            </span>
-            ${renderStatusBadge(a.status)}
-          </div>
-        </button>
-      `;
-    })
-    .join('');
+  // 2. Personal Notes Folders
+  const allFolderNames = [...new Set([...folders, ...filteredNotes.map((n) => n.folder)])].sort((a, b) =>
+    a.localeCompare(b, 'zh-CN')
+  );
 
-  listEl.querySelectorAll('.article-nav-item').forEach((btn) => {
+  for (const folderName of allFolderNames) {
+    const folderNotes = filteredNotes.filter((n) => n.folder === folderName);
+    if ((query || activeTag) && folderNotes.length === 0) continue;
+    const fKey = `folder:${folderName}`;
+    const collapsed = state.collapsedFolders.has(fKey) ? 'collapsed' : '';
+    const notesHtml = folderNotes.length
+      ? folderNotes
+          .map((n) => {
+            const active = state.kbMode === 'note' && state.currentNote?.id === n.id ? 'active' : '';
+            return `
+              <button class="kb-note-item ${active}" data-note-id="${escapeHtml(n.id)}">
+                <div class="kni-title">📝 ${escapeHtml(n.title)}</div>
+                <div class="kni-meta">
+                  <span>${escapeHtml(n.updatedAt)}</span>
+                  <span>${n.tags?.length ? '#' + escapeHtml(n.tags[0]) : `${n.wordCount}字`}</span>
+                </div>
+              </button>
+            `;
+          })
+          .join('')
+      : `<div class="kb-empty-folder">空目录 · 点击右上角 + 新建</div>`;
+
+    sections.push(`
+      <div class="kb-folder-group ${collapsed}" data-folder-key="${escapeHtml(fKey)}">
+        <div class="kb-folder-head" data-toggle-folder="${escapeHtml(fKey)}">
+          <span class="kb-folder-title">
+            <span class="kb-folder-caret">▾</span>
+            <span>📂 ${escapeHtml(folderName)}</span>
+          </span>
+          <span class="kb-folder-actions">
+            <span class="badge-mini">${folderNotes.length}</span>
+            <button type="button" class="kb-mini-act" data-add-in-folder="${escapeHtml(folderName)}" title="在此目录新建笔记">+</button>
+            ${
+              folderNotes.length === 0 && !query && !activeTag
+                ? `<button type="button" class="kb-mini-act" data-del-folder="${escapeHtml(folderName)}" title="删除空目录">×</button>`
+                : ''
+            }
+          </span>
+        </div>
+        <div class="kb-folder-children">${notesHtml}</div>
+      </div>
+    `);
+  }
+
+  treeEl.innerHTML = sections.join('') || `<div class="empty-state">无匹配内容</div>`;
+
+  // Bind folder collapse toggles
+  treeEl.querySelectorAll('[data-toggle-folder]').forEach((head) => {
+    head.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      const key = head.dataset.toggleFolder;
+      if (state.collapsedFolders.has(key)) state.collapsedFolders.delete(key);
+      else state.collapsedFolders.add(key);
+      head.closest('.kb-folder-group').classList.toggle('collapsed');
+    });
+  });
+
+  // Bind article clicks
+  treeEl.querySelectorAll('[data-slug]').forEach((btn) => {
     btn.addEventListener('click', () => loadArticle(btn.dataset.slug));
+  });
+
+  // Bind personal note clicks
+  treeEl.querySelectorAll('[data-note-id]').forEach((btn) => {
+    btn.addEventListener('click', () => loadNote(btn.dataset.noteId));
+  });
+
+  // Bind quick add note in specific folder
+  treeEl.querySelectorAll('[data-add-in-folder]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openNewNoteModal({ folder: btn.dataset.addInFolder });
+    });
+  });
+
+  // Bind delete empty folder
+  treeEl.querySelectorAll('[data-del-folder]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const name = btn.dataset.delFolder;
+      if (!confirm(`确定删除空目录「${name}」吗？`)) return;
+      try {
+        await apiFetch('/api/notes/folders', {
+          method: 'DELETE',
+          body: JSON.stringify({ name }),
+        });
+        showToast(`已删除目录「${name}」`);
+        await loadOverview(true);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
   });
 }
 
@@ -535,6 +748,19 @@ function renderArticleContent(article) {
               .join('')}</div>`
           : ''
       }
+      ${
+        article.backlinks?.length
+          ? `<div class="backlinks-box">
+              <span>🔗 关联我的笔记（${article.backlinks.length}）：</span>
+              ${article.backlinks
+                .map(
+                  (b) =>
+                    `<button type="button" class="backlink-chip" data-open-note-id="${escapeHtml(b.id)}">📝 ${escapeHtml(b.title)}</button>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
     </div>
 
     <div class="prose" id="articleProse">${bodyHtml}</div>
@@ -550,7 +776,14 @@ function renderArticleContent(article) {
     <div class="reader-notes-box" id="readerNotesBox">
       <div class="notes-header">
         <h3>阅读随笔与划线摘录（${notes.length}）</h3>
-        <span class="form-hint">选中正文任意句子即可一键摘录</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="form-hint">选中正文任意句子即可一键摘录</span>
+          ${
+            notes.length
+              ? `<button type="button" class="pill-btn accent" id="btnPromoteAllNotes">✦ 一键汇总沉淀为独立笔记</button>`
+              : ''
+          }
+        </div>
       </div>
       <div class="note-list" id="articleNotesList">
         ${
@@ -563,7 +796,10 @@ function renderArticleContent(article) {
                   <div class="note-text">${escapeHtml(n.text)}</div>
                   <div class="note-meta">
                     <span>${escapeHtml(n.createdAt || '')}</span>
-                    <button class="note-del-btn" data-note-idx="${idx}">删除</button>
+                    <div style="display:flex;gap:10px;">
+                      <button class="note-del-btn" data-promote-idx="${idx}" style="color:var(--accent);">✦ 转为独立笔记</button>
+                      <button class="note-del-btn" data-note-idx="${idx}">删除</button>
+                    </div>
                   </div>
                 </div>
               `
@@ -618,13 +854,61 @@ function renderArticleContent(article) {
     $('#btnClearQuote').hidden = true;
   });
 
-  $$('.note-del-btn').forEach((btn) => {
+  $$('.note-del-btn[data-note-idx]').forEach((btn) => {
     btn.addEventListener('click', () => deleteReadingNote(Number(btn.dataset.noteIdx)));
   });
+
+  $$('[data-open-note-id]').forEach((btn) => {
+    btn.addEventListener('click', () => loadNote(btn.dataset.openNoteId));
+  });
+
+  $$('[data-promote-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => promoteReadingNotesToKb(article, [notes[Number(btn.dataset.promoteIdx)]]));
+  });
+
+  $('#btnPromoteAllNotes')?.addEventListener('click', () => promoteReadingNotesToKb(article, notes));
 
   // Reset scroll to top of new article
   $('#readerScroll').scrollTop = 0;
   updateScrollProgress();
+}
+
+async function promoteReadingNotesToKb(article, noteItems = []) {
+  const shortTitle = article.title.split('——')[1]?.trim() || article.title.slice(0, 20);
+  const title = `精读沉淀：${shortTitle}`;
+  const blocks = [
+    `# ${title}`,
+    '',
+    `> 摘录自每日精读《${article.title}》（${article.date}）`,
+    '',
+    '## 关键摘录与思考',
+    '',
+  ];
+  for (const item of noteItems) {
+    if (!item) continue;
+    if (item.quote) blocks.push(`> ${item.quote}`, '');
+    if (item.text) blocks.push(item.text, '');
+  }
+  blocks.push('## 我的延伸应用与行动项', '- [ ] ');
+
+  try {
+    const resp = await apiFetch('/api/notes/create', {
+      method: 'POST',
+      body: JSON.stringify({
+        folder: '读书笔记',
+        title,
+        tags: ['精读沉淀', ...(article.concepts || []).slice(0, 2).map((c) => c.split('（')[0].trim())],
+        linkedArticles: [article.slug],
+        body: blocks.join('\n'),
+      }),
+    });
+    showToast(`已沉淀为独立笔记《${resp.note.title}》并建立双向关联！`);
+    state.currentNote = resp.note;
+    state.kbMode = 'note';
+    await loadOverview(true);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function saveNewReadingNote() {
@@ -687,10 +971,260 @@ function updateScrollProgress() {
 
 function updateReaderLayoutClasses() {
   const layout = $('#readerLayout');
+  layout.classList.toggle('note-mode', state.kbMode === 'note');
   layout.classList.toggle('hide-sidebar', state.hideSidebar);
-  layout.classList.toggle('hide-quiz', state.hideQuiz);
+  layout.classList.toggle('hide-quiz', state.kbMode === 'note' ? true : state.hideQuiz);
   $('#btnToggleQuiz').classList.toggle('active', !state.hideQuiz);
   $('#btnFocusMode').classList.toggle('active', state.hideSidebar && state.hideQuiz);
+}
+
+// ---------------- VIEW 1 (Mode B): Personal Note Studio ----------------
+
+function renderNoteStudio(note) {
+  if (!note) return;
+  const folders = state.overview?.notesLibrary?.folders || ['产品思考', '读书笔记', '工作复盘', '灵感速记'];
+  const articles = state.overview?.articles || [];
+
+  // Folder dropdown
+  const folderSel = $('#noteFolderSelect');
+  const allFolders = [...new Set([...folders, note.folder])].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  folderSel.innerHTML = allFolders
+    .map((f) => `<option value="${escapeHtml(f)}" ${f === note.folder ? 'selected' : ''}>📂 ${escapeHtml(f)}</option>`)
+    .join('');
+
+  // Title & Markdown body
+  $('#noteTitleInput').value = note.title || '';
+  $('#noteMarkdownInput').value = note.body || '';
+  $('#noteSaveStatus').textContent = `已保存 · ${note.updatedAt || ''}`;
+
+  renderNoteMetaChips(note, articles);
+  applyNoteViewMode(state.noteViewMode);
+  renderNoteLivePreview();
+}
+
+function renderNoteMetaChips(note, articles = state.overview?.articles || []) {
+  // Tags chips
+  const tagsEl = $('#noteTagsChips');
+  tagsEl.innerHTML = (note.tags || [])
+    .map(
+      (t, idx) =>
+        `<span class="meta-chip">#${escapeHtml(t)} <button type="button" data-rm-tag="${idx}" title="移除标签">×</button></span>`
+    )
+    .join('');
+  tagsEl.querySelectorAll('[data-rm-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      note.tags = (note.tags || []).filter((_, i) => i !== Number(btn.dataset.rmTag));
+      renderNoteMetaChips(note);
+      scheduleNoteAutoSave(true);
+    });
+  });
+
+  // Linked articles chips
+  const artMap = new Map(articles.map((a) => [a.slug, a]));
+  const linkedEl = $('#noteLinkedChips');
+  linkedEl.innerHTML = (note.linkedArticles || [])
+    .map((slug, idx) => {
+      const a = artMap.get(slug);
+      const label = a ? a.title.split('——')[1]?.trim() || a.title.slice(0, 16) : slug;
+      return `<span class="meta-chip linked">
+        <a href="javascript:void(0)" data-jump-linked-art="${escapeHtml(slug)}" style="color:inherit;">📖 ${escapeHtml(label)}</a>
+        <button type="button" data-rm-link="${idx}" title="取消关联">×</button>
+      </span>`;
+    })
+    .join('');
+
+  linkedEl.querySelectorAll('[data-jump-linked-art]').forEach((a) => {
+    a.addEventListener('click', () => loadArticle(a.dataset.jumpLinkedArt));
+  });
+  linkedEl.querySelectorAll('[data-rm-link]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      note.linkedArticles = (note.linkedArticles || []).filter((_, i) => i !== Number(btn.dataset.rmLink));
+      renderNoteMetaChips(note);
+      scheduleNoteAutoSave(true);
+    });
+  });
+
+  // Available articles dropdown
+  const linkSel = $('#noteLinkArticleSelect');
+  const unlinked = articles.filter((a) => !(note.linkedArticles || []).includes(a.slug));
+  linkSel.innerHTML =
+    `<option value="">+ 关联一篇精读…</option>` +
+    unlinked
+      .map(
+        (a) =>
+          `<option value="${escapeHtml(a.slug)}">${escapeHtml(a.date)} · ${escapeHtml(a.title.slice(0, 26))}</option>`
+      )
+      .join('');
+}
+
+function applyNoteViewMode(mode) {
+  state.noteViewMode = mode;
+  const body = $('#noteEditorBody');
+  body.classList.remove('mode-edit', 'mode-split', 'mode-preview');
+  body.classList.add(`mode-${mode}`);
+  $('#mdFormatBar').style.display = mode === 'preview' ? 'none' : 'flex';
+  $$('#noteModeSwitch .filter-chip').forEach((b) => {
+    b.classList.toggle('active', b.dataset.nmode === mode);
+  });
+}
+
+function renderNoteLivePreview() {
+  const md = $('#noteMarkdownInput')?.value || '';
+  const preview = $('#notePreviewProse');
+  if (!preview) return;
+  preview.innerHTML = renderMarkdownWithMath(md, true) || `<div class="empty-state">预览区为空，开始在左侧输入 Markdown 吧…</div>`;
+
+  // Populate left TOC panel for current note
+  const tocEl = $('#tocList');
+  const headings = Array.from(preview.querySelectorAll('h2, h3'));
+  if (state.kbMode === 'note') {
+    tocEl.innerHTML = headings.length
+      ? headings
+          .map((h) => {
+            const depth = h.tagName === 'H3' ? 'depth-3' : 'depth-2';
+            return `<a class="toc-link ${depth}" href="#${escapeHtml(h.id)}" data-note-toc="${escapeHtml(h.id)}">${escapeHtml(h.textContent)}</a>`;
+          })
+          .join('')
+      : `<div class="empty-state">当前笔记暂无二级/三级标题</div>`;
+    tocEl.querySelectorAll('[data-note-toc]').forEach((a) => {
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        const target = preview.querySelector(`#${CSS.escape(a.dataset.noteToc)}`);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  }
+
+  // Interactive todo checkboxes in live preview!
+  preview.querySelectorAll('input[type="checkbox"][data-todo-idx]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const targetIdx = Number(cb.dataset.todoIdx);
+      const ta = $('#noteMarkdownInput');
+      let seen = 0;
+      ta.value = ta.value.replace(/^(\s*[-*]\s+)\[([ xX])\]/gm, (m, prefix, mark) => {
+        if (seen++ === targetIdx) {
+          return `${prefix}[${cb.checked ? 'x' : ' '}]`;
+        }
+        return m;
+      });
+      renderNoteLivePreview();
+      scheduleNoteAutoSave(true);
+    });
+  });
+}
+
+function scheduleNoteAutoSave(immediate = false) {
+  if (!state.currentNote) return;
+  $('#noteSaveStatus').textContent = '保存中…';
+  clearTimeout(state.noteSaveTimer);
+  const run = () => persistCurrentNote({ syncGit: false, silent: true });
+  if (immediate) run();
+  else state.noteSaveTimer = setTimeout(run, 750);
+}
+
+async function persistCurrentNote({ syncGit = false, silent = false } = {}) {
+  const note = state.currentNote;
+  if (!note) return;
+  clearTimeout(state.noteSaveTimer);
+
+  const payload = {
+    id: note.id,
+    newFolder: $('#noteFolderSelect').value,
+    title: $('#noteTitleInput').value.trim() || '未命名笔记',
+    tags: note.tags || [],
+    linkedArticles: note.linkedArticles || [],
+    body: $('#noteMarkdownInput').value,
+    syncGit,
+  };
+
+  try {
+    const resp = await apiFetch('/api/notes/save', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    state.currentNote = resp.note;
+    const tStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    $('#noteSaveStatus').textContent = `已保存于 ${tStr}`;
+    // Refresh lightweight overview metadata & git badge without resetting editor cursor
+    const ov = await apiFetch('/api/overview');
+    state.overview = ov;
+    renderArticleSidebar();
+    renderDashboard();
+    loadGitStatus();
+
+    if (!silent) {
+      showToast(formatGitSyncToast(`笔记《${resp.note.title}》已保存`, resp.gitSync));
+    }
+  } catch (err) {
+    $('#noteSaveStatus').textContent = '保存失败';
+    showToast(err.message, 'error');
+  }
+}
+
+function insertMarkdownAtCursor(before, after = '', placeholder = '') {
+  const ta = $('#noteMarkdownInput');
+  if (!ta) return;
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const selected = ta.value.slice(start, end) || placeholder;
+  const replacement = `${before}${selected}${after}`;
+  ta.value = ta.value.slice(0, start) + replacement + ta.value.slice(end);
+  const cursorPos = start + before.length + selected.length;
+  ta.focus();
+  ta.setSelectionRange(start + before.length, cursorPos);
+  renderNoteLivePreview();
+  scheduleNoteAutoSave(false);
+}
+
+async function uploadImageFileToNote(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  showToast('正在上传图片到本地 assets/ …');
+  const dataBase64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+
+  try {
+    const resp = await apiFetch('/api/assets/upload', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: file.name || 'paste.png',
+        mimeType: file.type,
+        dataBase64,
+        noteFolder: state.currentNote?.folder || $('#noteFolderSelect')?.value || '灵感速记',
+      }),
+    });
+    const alt = (file.name || '截图').replace(/\.[^.]+$/, '');
+    insertMarkdownAtCursor(`![${alt}](${resp.markdownPath})\n`);
+    showToast(`图片已保存至 assets/${resp.filename}`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function openNewNoteModal({ folder = '', linkedArticle = '' } = {}) {
+  const folders = state.overview?.notesLibrary?.folders || ['产品思考', '读书笔记', '工作复盘', '灵感速记'];
+  const articles = state.overview?.articles || [];
+  $('#newNoteTitle').value = '';
+  $('#newNoteFolder').innerHTML = folders
+    .map((f) => `<option value="${escapeHtml(f)}" ${f === folder ? 'selected' : ''}>📂 ${escapeHtml(f)}</option>`)
+    .join('');
+  $('#newNoteLinkedArticle').innerHTML =
+    `<option value="">暂不关联</option>` +
+    articles
+      .map(
+        (a) =>
+          `<option value="${escapeHtml(a.slug)}" ${a.slug === linkedArticle ? 'selected' : ''}>${escapeHtml(a.date)} · ${escapeHtml(a.title.slice(0, 28))}</option>`
+      )
+      .join('');
+  state.selectedTemplateKey = 'blank';
+  $$('#newNoteTemplateGrid .template-card').forEach((c) => {
+    c.classList.toggle('active', c.dataset.tpl === 'blank');
+  });
+  $('#newNoteModal').hidden = false;
+  setTimeout(() => $('#newNoteTitle')?.focus(), 60);
 }
 
 // ---------------- VIEW 1 (Right Pane): Quiz Workbench ----------------
@@ -969,9 +1503,9 @@ function renderDashboard() {
 
   $('#dashboardKpis').innerHTML = `
     <div class="kpi-card">
-      <div class="kpi-label">累计精读文章</div>
-      <div class="kpi-value">${stats.totalArticles} <span style="font-size:15px;font-weight:500;">篇</span></div>
-      <div class="kpi-sub">覆盖 ${Object.values(stats.domainCounts).filter((n) => n > 0).length} / ${profile.domains.length} 个探索领域</div>
+      <div class="kpi-label">知识库总沉淀</div>
+      <div class="kpi-value">${stats.totalArticles + (stats.totalNotes || 0)} <span style="font-size:15px;font-weight:500;">篇</span></div>
+      <div class="kpi-sub">每日精读 ${stats.totalArticles} 篇 · 个人笔记 ${stats.totalNotes || 0} 篇</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">检验题闭环率</div>
@@ -1316,6 +1850,58 @@ function renderKnowledgeGraph() {
     }
   }
 
+  // 3b. Personal Notes Nodes linked to Articles or floating near the ZPD ring
+  const personalNotes = ov.notesLibrary?.notes || [];
+  if (state.graphFilters.showNotes && personalNotes.length) {
+    const artNodeBySlug = new Map(articleNodes.map((an) => [an.slug, an]));
+    personalNotes.forEach((pn, pIdx) => {
+      const linkedTargets = (pn.linkedArticles || []).map((s) => artNodeBySlug.get(s)).filter(Boolean);
+      let nx;
+      let ny;
+      let domain = linkedTargets[0]?.domain || '';
+
+      if (linkedTargets.length > 0) {
+        const anchor = linkedTargets[0];
+        const ang = Math.atan2(anchor.y - cy, anchor.x - cx) + 0.72 + (pIdx % 3) * 0.38;
+        nx = anchor.x + Math.cos(ang) * 108;
+        ny = anchor.y + Math.sin(ang) * 96;
+      } else {
+        const ang = -Math.PI / 4 + pIdx * 0.75;
+        nx = cx + Math.cos(ang) * 116;
+        ny = cy + Math.sin(ang) * 102;
+      }
+
+      const dCenter = Math.hypot(nx - cx, ny - cy);
+      if (dCenter < 96) {
+        const pushAngle = Math.atan2(ny - cy, nx - cx) || 0.5;
+        nx = cx + Math.cos(pushAngle) * 104;
+        ny = cy + Math.sin(pushAngle) * 104;
+      }
+
+      const shortNoteTitle = pn.title.length > 10 ? pn.title.slice(0, 9) + '…' : pn.title;
+      const nNode = {
+        id: `pnote-${pIdx}`,
+        kind: 'note',
+        noteId: pn.id,
+        label: shortNoteTitle,
+        fullLabel: pn.title,
+        folder: pn.folder,
+        tags: pn.tags || [],
+        updatedAt: pn.updatedAt,
+        excerpt: pn.excerpt,
+        linkedArticles: pn.linkedArticles || [],
+        domain,
+        color: '#AE7927',
+        x: Math.max(95, Math.min(W - 95, nx)),
+        y: Math.max(60, Math.min(H - 60, ny)),
+      };
+      nodes.push(nNode);
+      for (const target of linkedTargets) {
+        edges.push({ from: target, to: nNode, kind: 'cross-link', color: '#AE7927' });
+      }
+    });
+  }
+
   // 4. Frontier / Unexplored Next Steps from profile.md (so Day 1 is already rich & actionable!)
   if (state.graphFilters.showFrontiers) {
     domains.forEach((d) => {
@@ -1395,6 +1981,15 @@ function renderKnowledgeGraph() {
         `;
       }
 
+      if (n.kind === 'note') {
+        return `
+          <g class="graph-node" data-node-id="${escapeHtml(n.id)}" opacity="${opacity}">
+            <rect x="${(n.x - 10).toFixed(1)}" y="${(n.y - 10).toFixed(1)}" width="20" height="20" rx="4" transform="rotate(45 ${n.x.toFixed(1)} ${n.y.toFixed(1)})" fill="var(--ochre)" stroke="var(--surface)" stroke-width="2.5" />
+            <text x="${n.x.toFixed(1)}" y="${(n.y + 26).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ochre)">📝 ${escapeHtml(n.label)}</text>
+          </g>
+        `;
+      }
+
       if (n.kind === 'concept') {
         return `
           <g class="graph-node" data-node-id="${escapeHtml(n.id)}" opacity="${opacity}">
@@ -1427,6 +2022,29 @@ function renderKnowledgeGraph() {
 
 function renderGraphInspector(node) {
   const panel = $('#graphInspector');
+
+  if (node.kind === 'note') {
+    panel.innerHTML = `
+      <div class="masthead-pills">
+        <span class="tag-soft" style="color:var(--ochre);background:var(--ochre-soft);">个人知识库笔记</span>
+        <span class="tag-soft">📂 ${escapeHtml(node.folder)}</span>
+      </div>
+      <h3 style="margin:6px 0 10px;font-family:var(--font-serif);font-size:17px;line-height:1.45;">${escapeHtml(node.fullLabel)}</h3>
+      <p style="font-size:12.5px;color:var(--ink-muted);margin:0 0 12px;">更新于 ${escapeHtml(node.updatedAt)}</p>
+      <p style="font-size:13.3px;color:var(--ink-secondary);line-height:1.65;margin:0 0 14px;">${escapeHtml(node.excerpt || '暂无正文摘要')}</p>
+      ${
+        node.tags?.length
+          ? `<div class="concept-strip" style="margin-bottom:16px;">${node.tags.map((t) => `<span class="concept-chip">#${escapeHtml(t)}</span>`).join('')}</div>`
+          : ''
+      }
+      <button class="primary-btn" id="btnInspectorOpenNote" style="width:100%;">打开并编辑这篇笔记 →</button>
+    `;
+    $('#btnInspectorOpenNote').addEventListener('click', async () => {
+      await loadNote(node.noteId, false);
+      switchView('reader');
+    });
+    return;
+  }
 
   if (node.kind === 'article') {
     panel.innerHTML = `
@@ -1782,10 +2400,203 @@ function bindGlobalEvents() {
 
   $('#sidebarSearch').addEventListener('input', renderArticleSidebar);
 
-  // Reader layout toggles
+  // Reader & Note Studio sidebar toggles
   $('#btnToggleSidebar').addEventListener('click', () => {
     state.hideSidebar = !state.hideSidebar;
     updateReaderLayoutClasses();
+  });
+  $('#btnToggleSidebarNote').addEventListener('click', () => {
+    state.hideSidebar = !state.hideSidebar;
+    updateReaderLayoutClasses();
+  });
+
+  // Knowledge Base New Note / New Folder / Create Linked Note
+  $('#btnNewNote').addEventListener('click', () => openNewNoteModal());
+  $('#btnCreateLinkedNote').addEventListener('click', () => {
+    openNewNoteModal({
+      folder: '读书笔记',
+      linkedArticle: state.currentArticle?.slug || '',
+    });
+  });
+
+  $('#btnNewFolder').addEventListener('click', async () => {
+    const name = prompt('请输入新建笔记目录名称（支持多级如：产品思考/B端后台）：');
+    if (!name || !name.trim()) return;
+    try {
+      await apiFetch('/api/notes/folders', {
+        method: 'POST',
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      showToast(`已创建目录「${name.trim()}」`);
+      await loadOverview(true);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // New Note Modal wiring
+  const closeNewNoteModal = () => {
+    $('#newNoteModal').hidden = true;
+  };
+  $('#btnCloseNewNoteModal').addEventListener('click', closeNewNoteModal);
+  $('#btnCancelNewNote').addEventListener('click', closeNewNoteModal);
+  $('#newNoteModal').addEventListener('click', (e) => {
+    if (e.target === $('#newNoteModal')) closeNewNoteModal();
+  });
+  $$('#newNoteTemplateGrid .template-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      state.selectedTemplateKey = card.dataset.tpl;
+      $$('#newNoteTemplateGrid .template-card').forEach((c) => c.classList.toggle('active', c === card));
+    });
+  });
+
+  $('#newNoteForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#newNoteTitle').value.trim();
+    if (!title) return;
+    const folder = $('#newNoteFolder').value || '灵感速记';
+    const linked = $('#newNoteLinkedArticle').value;
+    const tplFn = NOTE_TEMPLATES[state.selectedTemplateKey] || NOTE_TEMPLATES.blank;
+    try {
+      const resp = await apiFetch('/api/notes/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          folder,
+          title,
+          tags: [],
+          linkedArticles: linked ? [linked] : [],
+          body: tplFn(title),
+        }),
+      });
+      closeNewNoteModal();
+      showToast(`已创建笔记《${resp.note.title}》`);
+      state.currentNote = resp.note;
+      state.kbMode = 'note';
+      await loadOverview(true);
+      setTimeout(() => $('#noteMarkdownInput')?.focus(), 80);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Note Studio editor events
+  $$('#noteModeSwitch .filter-chip').forEach((btn) => {
+    btn.addEventListener('click', () => applyNoteViewMode(btn.dataset.nmode));
+  });
+
+  $('#noteTitleInput').addEventListener('input', () => scheduleNoteAutoSave(false));
+  $('#noteFolderSelect').addEventListener('change', () => scheduleNoteAutoSave(true));
+
+  $('#noteTagAddInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+      e.preventDefault();
+      const val = e.target.value.trim().replace(/^#/, '');
+      if (!val || !state.currentNote) return;
+      if (!state.currentNote.tags) state.currentNote.tags = [];
+      if (!state.currentNote.tags.includes(val)) {
+        state.currentNote.tags.push(val);
+        renderNoteMetaChips(state.currentNote);
+        scheduleNoteAutoSave(true);
+      }
+      e.target.value = '';
+    }
+  });
+
+  $('#noteLinkArticleSelect').addEventListener('change', (e) => {
+    const slug = e.target.value;
+    if (!slug || !state.currentNote) return;
+    if (!state.currentNote.linkedArticles) state.currentNote.linkedArticles = [];
+    if (!state.currentNote.linkedArticles.includes(slug)) {
+      state.currentNote.linkedArticles.push(slug);
+      renderNoteMetaChips(state.currentNote);
+      scheduleNoteAutoSave(true);
+    }
+    e.target.value = '';
+  });
+
+  $('#noteTemplateApply').addEventListener('change', (e) => {
+    const key = e.target.value;
+    if (!key || !NOTE_TEMPLATES[key]) return;
+    const title = $('#noteTitleInput').value.trim();
+    insertMarkdownAtCursor(`\n${NOTE_TEMPLATES[key](title)}`);
+    e.target.value = '';
+    showToast('已插入所选笔记模板');
+  });
+
+  const noteTa = $('#noteMarkdownInput');
+  noteTa.addEventListener('input', () => {
+    renderNoteLivePreview();
+    scheduleNoteAutoSave(false);
+  });
+
+  noteTa.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      persistCurrentNote({ syncGit: false, silent: false });
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      insertMarkdownAtCursor('  ');
+    }
+  });
+
+  // Ctrl+V paste image directly into Markdown editor
+  noteTa.addEventListener('paste', async (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((i) => i.type && i.type.startsWith('image/'));
+    if (imgItem) {
+      e.preventDefault();
+      const file = imgItem.getAsFile();
+      if (file) await uploadImageFileToNote(file);
+    }
+  });
+
+  // Drag & drop image file onto Markdown editor
+  noteTa.addEventListener('dragover', (e) => e.preventDefault());
+  noteTa.addEventListener('drop', async (e) => {
+    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length) {
+      e.preventDefault();
+      for (const f of files) await uploadImageFileToNote(f);
+    }
+  });
+
+  // Formatting buttons
+  $$('.md-tool-btn[data-md]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cmd = btn.dataset.md;
+      if (cmd === 'h2') insertMarkdownAtCursor('\n## ', '\n', '二级标题');
+      else if (cmd === 'h3') insertMarkdownAtCursor('\n### ', '\n', '三级标题');
+      else if (cmd === 'bold') insertMarkdownAtCursor('**', '**', '加粗内容');
+      else if (cmd === 'quote') insertMarkdownAtCursor('\n> ', '\n', '关键摘录或思考');
+      else if (cmd === 'code') insertMarkdownAtCursor('\n```\n', '\n```\n', '代码或流程草图');
+      else if (cmd === 'math') insertMarkdownAtCursor('$', '$', 'x + y = z');
+      else if (cmd === 'todo') insertMarkdownAtCursor('\n- [ ] ', '', '待办事项');
+    });
+  });
+
+  $('#btnUploadNoteImage').addEventListener('click', () => $('#noteImageFileInput').click());
+  $('#noteImageFileInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await uploadImageFileToNote(file);
+    e.target.value = '';
+  });
+
+  $('#btnSaveNoteGit').addEventListener('click', () => persistCurrentNote({ syncGit: true, silent: false }));
+
+  $('#btnDeleteNote').addEventListener('click', async () => {
+    if (!state.currentNote) return;
+    if (!confirm(`确定删除笔记《${state.currentNote.title}》吗？本地 .md 文件将被移除。`)) return;
+    try {
+      const resp = await apiFetch(`/api/notes/item?id=${encodeURIComponent(state.currentNote.id)}`, {
+        method: 'DELETE',
+      });
+      showToast(formatGitSyncToast('已删除该笔记', resp.gitSync));
+      state.currentNote = null;
+      state.kbMode = 'article';
+      await loadOverview(false);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   });
 
   $('#btnToggleQuiz').addEventListener('click', () => {
@@ -1888,6 +2699,10 @@ function bindGlobalEvents() {
   });
   $('#toggleConcepts').addEventListener('change', (e) => {
     state.graphFilters.showConcepts = e.target.checked;
+    renderKnowledgeGraph();
+  });
+  $('#toggleNotesNodes').addEventListener('change', (e) => {
+    state.graphFilters.showNotes = e.target.checked;
     renderKnowledgeGraph();
   });
   $('#toggleFrontiers').addEventListener('change', (e) => {
