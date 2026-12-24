@@ -48,6 +48,7 @@ const state = {
   hideQuiz: false,
   expandActiveSubToc: true,
   tocGroupBy: 'topic', // 'topic' | 'date'
+  tocQuickFilter: 'all', // 'all' | 'today' | 'pending'
   collapsedVolumes: new Set(),
   saveTimer: null,
   logFilters: { search: '', domain: '' },
@@ -56,6 +57,9 @@ const state = {
   mistakeModuleFilter: '', // '' | module name
   mistakeSession: {}, // { [id]: { revealed, chosen, outcome, message } }
   cloudDirty: false,
+  cloudSyncing: false,
+  cloudPushTimer: null,
+  cloudPushQueued: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -158,7 +162,10 @@ function saveStaticMistakesList(items, markDirty = true) {
   st.mistakes = items;
   writeLocalStaticState(st);
   state.mistakes = summarizeMistakeItems(items.filter((it) => !it._deleted));
-  if (markDirty && IS_STATIC) state.cloudDirty = true;
+  if (markDirty && IS_STATIC) {
+    state.cloudDirty = true;
+    scheduleAutoCloudPush();
+  }
   updateMistakeNavBadge();
   updateCloudSyncIndicator();
 }
@@ -176,10 +183,11 @@ function readCloudConfig() {
       repoFull: (parsed.repoFull || defaultRepo).trim(),
       branch: (parsed.branch || defaultBranch).trim(),
       token: (parsed.token || '').trim(),
+      autoSync: parsed.autoSync !== false,
       lastSyncedAt: parsed.lastSyncedAt || '',
     };
   } catch {
-    return { repoFull: defaultRepo, branch: defaultBranch, token: '', lastSyncedAt: '' };
+    return { repoFull: defaultRepo, branch: defaultBranch, token: '', autoSync: true, lastSyncedAt: '' };
   }
 }
 
@@ -199,6 +207,9 @@ function updateCloudSyncIndicator() {
     dot.className = 'git-dot';
     if (!cfg.token) {
       lbl.textContent = '云同步';
+    } else if (state.cloudSyncing) {
+      dot.classList.add('syncing');
+      lbl.textContent = '同步中…';
     } else if (state.cloudDirty) {
       dot.classList.add('dirty');
       lbl.textContent = '待云同步';
@@ -212,9 +223,69 @@ function updateCloudSyncIndicator() {
     if (!cfg.token) {
       summary.innerHTML = `<div>状态：<strong>未绑定密钥</strong>（当前刷题仅保存在本机浏览器，朋友互不干扰）</div>`;
     } else {
-      summary.innerHTML = `<div>目标仓库：<code>${escapeHtml(cfg.repoFull)}</code>（<code>${escapeHtml(cfg.branch)}</code>）</div>
-        <div style="margin-top:3px;">状态：${state.cloudDirty ? '<strong>有未推送的错题更新</strong>' : '已与云端保持一致'}${cfg.lastSyncedAt ? ` · 上次同步 ${escapeHtml(cfg.lastSyncedAt)}` : ''}</div>`;
+      const modeText = cfg.autoSync ? '无感自动同步已开启' : '手动同步模式';
+      summary.innerHTML = `<div>目标仓库：<code>${escapeHtml(cfg.repoFull)}</code>（<code>${escapeHtml(cfg.branch)}</code>）· ${modeText}</div>
+        <div style="margin-top:3px;">状态：${
+          state.cloudSyncing
+            ? '正在与云端同步…'
+            : state.cloudDirty
+            ? '<strong>有未推送的错题更新</strong>'
+            : '已与云端保持一致'
+        }${cfg.lastSyncedAt ? ` · 上次同步 ${escapeHtml(cfg.lastSyncedAt)}` : ''}</div>`;
     }
+  }
+}
+
+function scheduleAutoCloudPush() {
+  if (!IS_STATIC) return;
+  const cfg = readCloudConfig();
+  if (!cfg.token || !cfg.autoSync) return;
+  clearTimeout(state.cloudPushTimer);
+  state.cloudPushTimer = setTimeout(() => {
+    runSilentCloudPush();
+  }, 1800);
+}
+
+async function runSilentCloudPush() {
+  if (!IS_STATIC) return;
+  const cfg = readCloudConfig();
+  if (!cfg.token || !cfg.autoSync) return;
+  if (state.cloudSyncing) {
+    state.cloudPushQueued = true;
+    return;
+  }
+  state.cloudSyncing = true;
+  updateCloudSyncIndicator();
+  try {
+    await cloudPushMistakes();
+    showToast('☁ 错题已自动同步到 GitHub');
+  } catch {
+    // Keep dirty indicator quietly if network is temporarily unavailable
+    state.cloudDirty = true;
+  } finally {
+    state.cloudSyncing = false;
+    updateCloudSyncIndicator();
+    if (state.cloudPushQueued) {
+      state.cloudPushQueued = false;
+      scheduleAutoCloudPush();
+    }
+  }
+}
+
+async function runSilentCloudPullOnStartup() {
+  if (!IS_STATIC || state._cloudInitialPulled) return;
+  const cfg = readCloudConfig();
+  if (!cfg.token || !cfg.autoSync) return;
+  state._cloudInitialPulled = true;
+  state.cloudSyncing = true;
+  updateCloudSyncIndicator();
+  try {
+    await cloudPullMistakes();
+  } catch {
+    // Offline or blocked network: silently continue using cached data
+  } finally {
+    state.cloudSyncing = false;
+    updateCloudSyncIndicator();
   }
 }
 
@@ -683,6 +754,7 @@ async function loadOverview(keepArticle = true) {
   renderMistakesView();
   renderArchiveView();
   loadGitStatus();
+  if (IS_STATIC) runSilentCloudPullOnStartup();
 
   const targetSlug = (keepArticle && state.currentArticle?.slug) || data.stats.latestSlug;
   if (targetSlug) {
@@ -780,13 +852,31 @@ function renderBookChapterHtml(a, activeHeadings, showDomain = false) {
   `;
 }
 
+function isArticlePendingForUser(a, localArticlesMap = null) {
+  if (IS_STATIC && localArticlesMap?.[a.slug]?.graded) return false;
+  return getStatusCategory(a.status) === 'pending';
+}
+
 function renderArticleSidebar() {
   const articles = state.overview?.articles || [];
   const domains = state.overview?.profile?.domains || [];
+  const todayStr = getLocalDateStr(0);
+  const localArticlesMap = IS_STATIC ? readLocalStaticState().articles || {} : null;
+
   $('#articleCountBadge').textContent = articles.length;
+  const todayCount = articles.filter((a) => a.date === todayStr).length;
+  const pendingCount = articles.filter((a) => isArticlePendingForUser(a, localArticlesMap)).length;
+  if ($('#qfTodayCount')) $('#qfTodayCount').textContent = todayCount;
+  if ($('#qfPendingCount')) $('#qfPendingCount').textContent = pendingCount;
+  $$('#bookQuickFilter .book-qfilter-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.qfilter === state.tocQuickFilter);
+  });
+
   const query = ($('#sidebarSearch')?.value || '').trim().toLowerCase();
 
   const filtered = articles.filter((a) => {
+    if (state.tocQuickFilter === 'today' && a.date !== todayStr) return false;
+    if (state.tocQuickFilter === 'pending' && !isArticlePendingForUser(a, localArticlesMap)) return false;
     if (!query) return true;
     return (
       (a.date || '').toLowerCase().includes(query) ||
@@ -801,6 +891,7 @@ function renderArticleSidebar() {
 
   const activeHeadings = $$('#articleProse h2, #articleProse h3');
   const htmlParts = [];
+  const hideEmptyVolumes = Boolean(query) || state.tocQuickFilter !== 'all';
 
   if (state.tocGroupBy === 'topic') {
     const volumeNames = domains.map((d) => d.name);
@@ -810,7 +901,7 @@ function renderArticleSidebar() {
 
     for (const volName of volumeNames) {
       const items = filtered.filter((a) => a.domain === volName);
-      if (query && items.length === 0) continue;
+      if (hideEmptyVolumes && items.length === 0) continue;
 
       const volKey = `topic:${volName}`;
       const isEmpty = items.length === 0;
@@ -866,7 +957,15 @@ function renderArticleSidebar() {
     }
   }
 
-  treeEl.innerHTML = htmlParts.join('') || `<div class="empty-state">无匹配章节</div>`;
+  treeEl.innerHTML =
+    htmlParts.join('') ||
+    `<div class="empty-state">${
+      state.tocQuickFilter === 'today'
+        ? '今日文章尚未推送，或稍后刷新查看'
+        : state.tocQuickFilter === 'pending'
+        ? '所有文章检验题均已作答！'
+        : '无匹配章节'
+    }</div>`;
 
   treeEl.querySelectorAll('.book-volume-head').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1332,6 +1431,7 @@ function scheduleSaveQuizDraft() {
         const st = readLocalStaticState();
         st.articles[article.slug] = { ...(st.articles[article.slug] || {}), ...payload };
         writeLocalStaticState(st);
+        renderArticleSidebar();
       } else {
         await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/state`, {
           method: 'POST',
@@ -2113,6 +2213,13 @@ function bindGlobalEvents() {
     renderArticleSidebar();
   });
 
+  $$('#bookQuickFilter .book-qfilter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.tocQuickFilter = btn.dataset.qfilter;
+      renderArticleSidebar();
+    });
+  });
+
   $$('#bookGroupSwitch .book-group-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.tocGroupBy = btn.dataset.group;
@@ -2216,6 +2323,7 @@ function bindGlobalEvents() {
     const cfg = readCloudConfig();
     $('#cloudRepoInput').value = cfg.repoFull;
     $('#cloudTokenInput').value = cfg.token;
+    if ($('#cloudAutoSyncToggle')) $('#cloudAutoSyncToggle').checked = cfg.autoSync !== false;
     $('#cloudErrorBanner').hidden = true;
     updateCloudSyncIndicator();
     $('#cloudSyncModal').hidden = false;
@@ -2228,16 +2336,27 @@ function bindGlobalEvents() {
     if (e.target === $('#cloudSyncModal')) closeCloudModal();
   });
 
-  $('#btnSaveCloudConfig')?.addEventListener('click', () => {
+  $('#cloudAutoSyncToggle')?.addEventListener('change', (e) => {
+    const prev = readCloudConfig();
+    writeCloudConfig({ ...prev, autoSync: e.target.checked });
+    showToast(e.target.checked ? '已开启无感自动云同步' : '已切换为手动云同步');
+  });
+
+  $('#btnSaveCloudConfig')?.addEventListener('click', async () => {
     const errBox = $('#cloudErrorBanner');
     errBox.hidden = true;
     const repoFull = $('#cloudRepoInput').value.trim();
     const token = $('#cloudTokenInput').value.trim();
+    const autoSync = $('#cloudAutoSyncToggle') ? $('#cloudAutoSyncToggle').checked : true;
     try {
       parseRepoFull(repoFull);
       const prev = readCloudConfig();
-      writeCloudConfig({ ...prev, repoFull, token });
+      writeCloudConfig({ ...prev, repoFull, token, autoSync });
       showToast(token ? '已保存本机同步密钥' : '已更新仓库配置');
+      if (token && autoSync) {
+        state._cloudInitialPulled = false;
+        runSilentCloudPullOnStartup();
+      }
     } catch (err) {
       errBox.textContent = err.message;
       errBox.hidden = false;

@@ -68,6 +68,11 @@
             <button type="button" id="btnToggleSubToc" class="book-toc-toggle">收起小节</button>
           </div>
           <div class="book-toc-controls">
+            <div class="book-quick-filter" id="bookQuickFilter" role="tablist" aria-label="快捷筛选">
+              <button type="button" class="book-qfilter-btn active" data-qfilter="all">全部</button>
+              <button type="button" class="book-qfilter-btn" data-qfilter="today">今日 <span id="qfTodayCount">0</span></button>
+              <button type="button" class="book-qfilter-btn" data-qfilter="pending">待作答 <span id="qfPendingCount">0</span></button>
+            </div>
             <div class="book-group-switch" id="bookGroupSwitch" role="tablist">
               <button type="button" class="book-group-btn active" data-group="topic">按主题</button>
               <button type="button" class="book-group-btn" data-group="date">按时间</button>
@@ -168,7 +173,7 @@
             <div class="card-header">
               <div>
                 <h2 class="card-title">想学什么 · 待探索线索</h2>
-                <p class="card-desc">写下近期想攻克的问题，次日 08:30 优先响应</p>
+                <p class="card-desc">写下近期想攻克的问题，次日 09:30 优先响应</p>
               </div>
               <span class="badge-mini" id="cluesCountBadge">0</span>
             </div>
@@ -265,6 +270,13 @@
             <input id="cloudTokenInput" type="password" class="input-soft" placeholder="粘贴 github_pat_... 或 ghp_..." autocomplete="off" />
             <button type="button" class="secondary-btn" id="btnSaveCloudConfig" style="white-space:nowrap;">保存</button>
           </div>
+        </div>
+
+        <div class="git-auto-row">
+          <label class="toggle-label">
+            <input type="checkbox" id="cloudAutoSyncToggle" checked />
+            <span>无感自动云同步（打开网页自动拉取最新，刷完错题自动静默推送）</span>
+          </label>
         </div>
 
         <details class="sync-details" style="margin-top:0;">

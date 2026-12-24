@@ -623,6 +623,43 @@ code {
   flex-shrink: 0;
 }
 
+.book-quick-filter {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 4px;
+}
+
+.book-qfilter-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink-secondary);
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 11.8px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: all 0.13s ease;
+}
+.book-qfilter-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+.book-qfilter-btn.active {
+  background: var(--accent-soft);
+  border-color: rgba(181, 80, 51, 0.35);
+  color: var(--accent);
+  font-weight: 600;
+}
+.book-qfilter-btn span {
+  font-size: 10.8px;
+  opacity: 0.85;
+}
+
 .book-group-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1910,6 +1947,15 @@ body:not(.static-mode) .static-only {
 .git-dot.dirty {
   background: var(--ochre);
   box-shadow: 0 0 0 3px var(--ochre-soft);
+}
+.git-dot.syncing {
+  background: var(--indigo);
+  box-shadow: 0 0 0 3px var(--indigo-soft);
+  animation: pulseDot 1s ease-in-out infinite;
+}
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 .git-modal-body {
