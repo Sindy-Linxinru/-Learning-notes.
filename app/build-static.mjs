@@ -37,6 +37,11 @@ async function build() {
   const overview = await buildOverview();
   const cleanOverview = {
     ...overview,
+    githubRepo: {
+      owner: 'Sindy-Linxinru',
+      repo: '-Learning-notes.',
+      branch: 'main',
+    },
     preferences: {},
     articles: overview.articles.map((a) => ({
       ...a,

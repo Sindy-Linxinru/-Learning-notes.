@@ -36,8 +36,12 @@
     </nav>
 
     <div class="header-right">
-      <span id="staticModeBadge" class="tag-soft static-only-badge" hidden>在线精读</span>
-      <button id="btnGitSync" class="icon-btn git-btn local-only" title="查看 Git 状态并一键提交推送">
+      <button id="btnCloudSync" class="icon-btn static-only" hidden title="手机直连 GitHub 同步错题与 Obsidian">
+        <span class="git-dot" id="cloudSyncDot"></span>
+        <span class="btn-ico">☁</span>
+        <span class="btn-label" id="cloudSyncLabel">云同步</span>
+      </button>
+      <button id="btnGitSync" class="icon-btn local-only" title="查看 Git 状态并一键拉取/推送">
         <span class="git-dot" id="gitStatusDot"></span>
         <span class="btn-label" id="gitStatusLabel">Git 同步</span>
       </button>
@@ -128,9 +132,15 @@
               <button type="button" class="m-filter-btn" data-mfilter="active">全部未掌握 <span id="mCountActive">0</span></button>
               <button type="button" class="m-filter-btn" data-mfilter="mastered">已掌握 <span id="mCountMastered">0</span></button>
             </div>
-            <span class="mistakes-sync-hint" id="mistakesSyncHint">同步至 Obsidian：<code>notes/考公常识/错题本.md</code></span>
+            <div class="mistakes-toolbar-right">
+              <button type="button" id="btnMistakesCloudSync" class="pill-btn accent static-only" hidden>☁ 同步到 GitHub</button>
+              <span class="mistakes-sync-hint" id="mistakesSyncHint">同步至 Obsidian：<code>notes/考公常识/错题本.md</code></span>
+            </div>
           </div>
         </div>
+
+        <!-- Module Weakness & Mastery Stats Card -->
+        <div class="card module-stats-card" id="mistakesModuleStatsCard"></div>
 
         <div id="mistakesList" class="mistakes-list"></div>
       </div>
@@ -227,6 +237,54 @@
       <div class="modal-footer">
         <button class="pill-btn" id="btnCloseModalFooter">关闭</button>
         <button class="primary-btn" id="btnCopyPromptAgain">再次复制</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Mobile / Online Direct GitHub Sync -->
+  <div id="cloudSyncModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="cloudSyncModalTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="cloudSyncModalTitle">手机直连 GitHub 同步</h3>
+          <p class="modal-sub">将考公错题进度与 Obsidian <code>错题本.md</code> 直接同步至你的 GitHub 仓库；密钥仅存本机浏览器，他人不可见。</p>
+        </div>
+        <button class="icon-close" id="btnCloseCloudModal">✕</button>
+      </div>
+      <div class="modal-body git-modal-body">
+        <div class="git-status-summary" id="cloudSyncSummary">尚未配置专属同步密钥（配置后即可双向同步）。</div>
+
+        <div class="sync-field">
+          <label for="cloudRepoInput">目标仓库（owner/repo）</label>
+          <input id="cloudRepoInput" type="text" class="input-soft" placeholder="Sindy-Linxinru/-Learning-notes." />
+        </div>
+
+        <div class="sync-field">
+          <label for="cloudTokenInput">GitHub Personal Access Token（仅存本机，不上传）</label>
+          <div class="dec-edit-row">
+            <input id="cloudTokenInput" type="password" class="input-soft" placeholder="粘贴 github_pat_... 或 ghp_..." autocomplete="off" />
+            <button type="button" class="secondary-btn" id="btnSaveCloudConfig" style="white-space:nowrap;">保存</button>
+          </div>
+        </div>
+
+        <details class="sync-details" style="margin-top:0;">
+          <summary>
+            <span>如何 1 分钟获取专属 Token？（仅开放本仓库权限，安全可控）</span>
+            <span style="font-size:11px;color:var(--ink-muted);">展开 ▾</span>
+          </summary>
+          <div class="sync-details-body" style="font-size:12.4px;color:var(--ink-secondary);line-height:1.65;">
+            <div>1. 打开 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Fine-grained Token 创建页 ↗</a></div>
+            <div>2. 名称随意填（如 <code>kaogong-sync</code>），过期时间选 90 天或 1 年；<strong>Repository access</strong> 选 <em>Only select repositories</em> 并只勾选 <code>-Learning-notes.</code></div>
+            <div>3. 展开下方 <strong>Permissions → Repository permissions</strong>，将 <strong>Contents</strong> 改为 <code>Read and write</code>，点底部的 <strong>Generate token</strong> 复制粘贴到上方即可。</div>
+          </div>
+        </details>
+
+        <div id="cloudErrorBanner" class="git-error-banner" hidden></div>
+      </div>
+      <div class="modal-footer cloud-modal-footer">
+        <button type="button" class="text-link-btn" id="btnClearCloudToken" style="margin-right:auto;">清除本机密钥</button>
+        <button type="button" class="pill-btn" id="btnCloudPull">⬇ 拉取云端</button>
+        <button type="button" class="primary-btn" id="btnCloudPush">⬆ 推送到 GitHub</button>
       </div>
     </div>
   </div>

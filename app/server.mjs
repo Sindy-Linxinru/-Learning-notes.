@@ -20,6 +20,28 @@ const STATE_PATH = path.join(DATA_DIR, 'state.json');
 const MISTAKES_JSON_PATH = path.join(__dirname, 'kaogong-mistakes.json');
 const MISTAKES_MD_PATH = path.join(ROOT_DIR, 'notes', '考公常识', '错题本.md');
 const REVIEW_INTERVALS = [1, 3, 7, 15];
+const KAOGONG_MODULES = [
+  { key: '法律常识', keywords: ['法律', '行政法', '宪法', '民法', '刑法', '诉讼', '处罚', '强制', '合同', '侵权', '法治', '立法', '司法', '执法', '物权', '婚姻', '继承', '劳动法', '公务员法'] },
+  { key: '政治理论与时政', keywords: ['政治', '时政', '二十大', '三中全会', '全会', '思想', '马克思', '哲学', '辩证', '唯物', '治理', '政策', '两会', '政府工作报告', '党建', '新质生产力', '理论'] },
+  { key: '经济与申论素材', keywords: ['经济', '宏观', '货币', '财政', '通胀', 'GDP', 'CPI', 'PPI', '利率', '汇率', '供给', '需求', '申论', '规范词', '公文', '产业', '消费', '税收', '金融'] },
+  { key: '言语与逻辑', keywords: ['言语', '逻辑', '推理', '削弱', '加强', '前提', '假设', '类比', '实词', '成语辨析', '语病', '主旨', '意图'] },
+  { key: '文史科技与地理', keywords: ['文史', '历史', '文化', '古诗', '古文', '文学', '朝代', '科技', '物理', '化学', '生物', '航天', '地理', '气候', '地形', '非遗', '节气', '天文', '医学'] },
+];
+
+function classifyKaogongModule(item = {}) {
+  if (item.module && KAOGONG_MODULES.some((m) => m.key === item.module)) {
+    return item.module;
+  }
+  const primaryText = `${item.tag || ''} ${item.articleTitle || ''}`;
+  for (const m of KAOGONG_MODULES) {
+    if (m.keywords.some((kw) => primaryText.includes(kw))) return m.key;
+  }
+  const fallbackText = `${item.prompt || ''} ${item.explanation || ''}`;
+  for (const m of KAOGONG_MODULES) {
+    if (m.keywords.some((kw) => fallbackText.includes(kw))) return m.key;
+  }
+  return '综合常识';
+}
 
 const PORT = Number(process.env.PORT || 3456);
 const HOST = '127.0.0.1';
@@ -73,11 +95,37 @@ function getLocalDateStr(offsetDays = 0) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function summarizeMistakeBank(items = []) {
+function summarizeMistakeBank(rawItems = []) {
   const today = getLocalDateStr(0);
+  const items = rawItems.map((it) => ({
+    ...it,
+    module: classifyKaogongModule(it),
+  }));
   const activeItems = items.filter((it) => it.status !== 'mastered');
   const dueToday = activeItems.filter((it) => !it.nextReviewDate || it.nextReviewDate <= today).length;
   const mastered = items.length - activeItems.length;
+
+  const modMap = new Map();
+  for (const m of KAOGONG_MODULES) {
+    modMap.set(m.key, { module: m.key, total: 0, active: 0, mastered: 0, wrongCount: 0, reviewCount: 0, masteryRate: 0 });
+  }
+  for (const it of items) {
+    const key = it.module || '综合常识';
+    if (!modMap.has(key)) {
+      modMap.set(key, { module: key, total: 0, active: 0, mastered: 0, wrongCount: 0, reviewCount: 0, masteryRate: 0 });
+    }
+    const row = modMap.get(key);
+    row.total++;
+    if (it.status === 'mastered') row.mastered++;
+    else row.active++;
+    row.wrongCount += it.wrongCount || 0;
+    row.reviewCount += it.reviewCount || 0;
+  }
+  const moduleStats = Array.from(modMap.values()).map((r) => ({
+    ...r,
+    masteryRate: r.total > 0 ? Math.round((r.mastered / r.total) * 100) : 0,
+  }));
+
   return {
     today,
     intervals: REVIEW_INTERVALS,
@@ -86,7 +134,10 @@ function summarizeMistakeBank(items = []) {
       active: activeItems.length,
       dueToday,
       mastered,
+      totalWrongCount: items.reduce((s, it) => s + (it.wrongCount || 0), 0),
+      masteryRate: items.length > 0 ? Math.round((mastered / items.length) * 100) : 0,
     },
+    moduleStats,
     items,
   };
 }
@@ -101,15 +152,17 @@ async function readMistakeItems() {
   }
 }
 
-async function renderMistakesObsidianMd(items = []) {
-  const today = getLocalDateStr(0);
+async function renderMistakesObsidianMd(rawItems = []) {
+  const bank = summarizeMistakeBank(rawItems);
+  const items = bank.items;
+  const today = bank.today;
   const active = items
     .filter((it) => it.status !== 'mastered')
     .sort((a, b) => (a.nextReviewDate || '').localeCompare(b.nextReviewDate || ''));
   const mastered = items
     .filter((it) => it.status === 'mastered')
     .sort((a, b) => (b.lastReviewedAt || b.addedAt || '').localeCompare(a.lastReviewedAt || a.addedAt || ''));
-  const dueCount = active.filter((it) => !it.nextReviewDate || it.nextReviewDate <= today).length;
+  const dueCount = bank.stats.dueToday;
 
   const lines = [
     '---',
@@ -122,7 +175,15 @@ async function renderMistakesObsidianMd(items = []) {
     '# 考公常识 · 错题本',
     '',
     `> 本文件由「每日精读」工作台自动同步生成，支持按 **1 / 3 / 7 / 15 天** 艾宾浩斯遗忘曲线多次复习。`,
-    `> 当前进度：待复习 **${dueCount}** 题 · 未掌握 **${active.length}** 题 · 已掌握 **${mastered.length}** 题（累计收录 ${items.length} 题）`,
+    `> 当前进度：待复习 **${dueCount}** 题 · 未掌握 **${active.length}** 题 · 已掌握 **${mastered.length}** 题（累计收录 ${items.length} 题，整体掌握率 ${bank.stats.masteryRate}%）`,
+    '',
+    '## 📊 模块薄弱点与掌握统计',
+    '',
+    '| 考公模块 | 收录错题 | 未掌握 | 已掌握 | 累计答错次数 | 掌握率 |',
+    '| :--- | :---: | :---: | :---: | :---: | :---: |',
+    ...bank.moduleStats
+      .filter((m) => m.total > 0 || KAOGONG_MODULES.some((k) => k.key === m.module))
+      .map((m) => `| ${m.module} | ${m.total} | ${m.active} | ${m.mastered} | ${m.wrongCount} | ${m.total ? `${m.masteryRate}%` : '—'} |`),
     '',
   ];
 
@@ -132,7 +193,7 @@ async function renderMistakesObsidianMd(items = []) {
         ? '已掌握'
         : `第 ${Math.min((it.stage || 0) + 1, REVIEW_INTERVALS.length)}/${REVIEW_INTERVALS.length} 轮 · 下次复习 ${it.nextReviewDate || today}`;
     const out = [
-      `### ${idx + 1}. ${it.tag || `第 ${it.qIndex} 题`}（${stageLabel}）`,
+      `### ${idx + 1}. [${it.module || '综合常识'}] ${it.tag || `第 ${it.qIndex} 题`}（${stageLabel}）`,
       `- **来源**：[[${it.slug}|${it.articleDate || ''} ${it.articleTitle || it.slug}]]`,
       `- **错题记录**：答错 ${it.wrongCount || 1} 次${it.lastWrongChoice ? `（上次误选 **${it.lastWrongChoice}**）` : ''} · 已复习 ${it.reviewCount || 0} 次`,
       '',
@@ -248,6 +309,7 @@ async function recordKaogongMistakes(records = []) {
         articleTitle: detail.title,
         articleDate: detail.date,
         domain: detail.domain,
+        module: classifyKaogongModule({ tag: q.tag, articleTitle: detail.title, prompt: q.prompt, explanation: q.explanation }),
         qIndex,
         tag: q.tag || '',
         prompt: q.prompt,
@@ -1124,6 +1186,7 @@ async function syncGit({ reason = '', customMessage = '' } = {}) {
   }
 
   const afterCommit = await getGitStatus();
+  let pulled = false;
   let pushed = false;
   let pushError = '';
 
@@ -1131,6 +1194,7 @@ async function syncGit({ reason = '', customMessage = '' } = {}) {
     return {
       ok: true,
       committed,
+      pulled: false,
       pushed: false,
       needRemote: true,
       commitMessage,
@@ -1139,9 +1203,22 @@ async function syncGit({ reason = '', customMessage = '' } = {}) {
     };
   }
 
-  if (committed || afterCommit.ahead > 0) {
+  const branchName = afterCommit.branch || 'main';
+  try {
+    await runGit(['pull', '--rebase', 'origin', branchName], 30000);
+    pulled = true;
+  } catch (err) {
     try {
-      await runGit(['push', '-u', 'origin', afterCommit.branch || 'main'], 30000);
+      await runGit(['rebase', '--abort']);
+    } catch {}
+    const detail = (err.stderr || err.message || '').trim();
+    pushError = `拉取云端更新失败：${detail || '请检查网络或是否存在文件冲突'}`;
+  }
+
+  const afterPull = await getGitStatus();
+  if (!pushError && (committed || afterPull.ahead > 0)) {
+    try {
+      await runGit(['push', '-u', 'origin', branchName], 30000);
       pushed = true;
     } catch (err) {
       const detail = (err.stderr || err.message || '').trim();
@@ -1153,7 +1230,7 @@ async function syncGit({ reason = '', customMessage = '' } = {}) {
         pushError = detail || '推送失败，请检查网络连接与仓库权限';
       }
     }
-  } else {
+  } else if (!pushError) {
     pushed = true; // Already up-to-date
   }
 
@@ -1161,6 +1238,7 @@ async function syncGit({ reason = '', customMessage = '' } = {}) {
   return {
     ok: !pushError,
     committed,
+    pulled,
     pushed,
     needRemote: false,
     commitMessage,

@@ -5,7 +5,29 @@
 const IS_STATIC =
   document.querySelector('meta[name="app-mode"]')?.getAttribute('content') === 'static';
 const LOCAL_STORAGE_KEY = 'zpd_online_reader_state_v1';
+const CLOUD_CONFIG_KEY = 'zpd_github_cloud_sync_v1';
 const isMobileViewport = () => window.innerWidth <= 920;
+
+const KAOGONG_MODULES = [
+  { key: '法律常识', keywords: ['法律', '行政法', '宪法', '民法', '刑法', '诉讼', '处罚', '强制', '合同', '侵权', '法治', '立法', '司法', '执法', '物权', '婚姻', '继承', '劳动法', '公务员法'] },
+  { key: '政治理论与时政', keywords: ['政治', '时政', '二十大', '三中全会', '全会', '思想', '马克思', '哲学', '辩证', '唯物', '治理', '政策', '两会', '政府工作报告', '党建', '新质生产力', '理论'] },
+  { key: '经济与申论素材', keywords: ['经济', '宏观', '货币', '财政', '通胀', 'GDP', 'CPI', 'PPI', '利率', '汇率', '供给', '需求', '申论', '规范词', '公文', '产业', '消费', '税收', '金融'] },
+  { key: '言语与逻辑', keywords: ['言语', '逻辑', '推理', '削弱', '加强', '前提', '假设', '类比', '实词', '成语辨析', '语病', '主旨', '意图'] },
+  { key: '文史科技与地理', keywords: ['文史', '历史', '文化', '古诗', '古文', '文学', '朝代', '科技', '物理', '化学', '生物', '航天', '地理', '气候', '地形', '非遗', '节气', '天文', '医学'] },
+];
+
+function classifyKaogongModule(item = {}) {
+  if (item.module && KAOGONG_MODULES.some((m) => m.key === item.module)) return item.module;
+  const primary = `${item.tag || ''} ${item.articleTitle || ''}`;
+  for (const m of KAOGONG_MODULES) {
+    if (m.keywords.some((kw) => primary.includes(kw))) return m.key;
+  }
+  const fallback = `${item.prompt || ''} ${item.explanation || ''}`;
+  for (const m of KAOGONG_MODULES) {
+    if (m.keywords.some((kw) => fallback.includes(kw))) return m.key;
+  }
+  return '综合常识';
+}
 
 const DOMAIN_PALETTE = ['#B55033', '#396A57', '#3B587D', '#7D537E', '#AE7927', '#2F7A78'];
 const THEMES = [
@@ -29,9 +51,11 @@ const state = {
   collapsedVolumes: new Set(),
   saveTimer: null,
   logFilters: { search: '', domain: '' },
-  mistakes: { today: '', intervals: [1, 3, 7, 15], stats: { total: 0, active: 0, dueToday: 0, mastered: 0 }, items: [] },
+  mistakes: { today: '', intervals: [1, 3, 7, 15], stats: { total: 0, active: 0, dueToday: 0, mastered: 0, totalWrongCount: 0, masteryRate: 0 }, moduleStats: [], items: [] },
   mistakeFilter: 'due', // 'due' | 'active' | 'mastered'
+  mistakeModuleFilter: '', // '' | module name
   mistakeSession: {}, // { [id]: { revealed, chosen, outcome, message } }
+  cloudDirty: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -67,10 +91,34 @@ function getLocalDateStr(offsetDays = 0) {
 
 const REVIEW_INTERVALS = [1, 3, 7, 15];
 
-function summarizeMistakeItems(items = []) {
+function summarizeMistakeItems(rawItems = []) {
   const today = getLocalDateStr(0);
+  const items = rawItems.map((it) => ({ ...it, module: classifyKaogongModule(it) }));
   const activeItems = items.filter((it) => it.status !== 'mastered');
   const dueToday = activeItems.filter((it) => !it.nextReviewDate || it.nextReviewDate <= today).length;
+  const mastered = items.length - activeItems.length;
+
+  const modMap = new Map();
+  for (const m of KAOGONG_MODULES) {
+    modMap.set(m.key, { module: m.key, total: 0, active: 0, mastered: 0, wrongCount: 0, reviewCount: 0, masteryRate: 0 });
+  }
+  for (const it of items) {
+    const key = it.module || '综合常识';
+    if (!modMap.has(key)) {
+      modMap.set(key, { module: key, total: 0, active: 0, mastered: 0, wrongCount: 0, reviewCount: 0, masteryRate: 0 });
+    }
+    const row = modMap.get(key);
+    row.total++;
+    if (it.status === 'mastered') row.mastered++;
+    else row.active++;
+    row.wrongCount += it.wrongCount || 0;
+    row.reviewCount += it.reviewCount || 0;
+  }
+  const moduleStats = Array.from(modMap.values()).map((r) => ({
+    ...r,
+    masteryRate: r.total > 0 ? Math.round((r.mastered / r.total) * 100) : 0,
+  }));
+
   return {
     today,
     intervals: REVIEW_INTERVALS,
@@ -78,8 +126,11 @@ function summarizeMistakeItems(items = []) {
       total: items.length,
       active: activeItems.length,
       dueToday,
-      mastered: items.length - activeItems.length,
+      mastered,
+      totalWrongCount: items.reduce((s, it) => s + (it.wrongCount || 0), 0),
+      masteryRate: items.length > 0 ? Math.round((mastered / items.length) * 100) : 0,
     },
+    moduleStats,
     items,
   };
 }
@@ -90,7 +141,8 @@ function mergeStaticMistakes(serverItems = [], localItems = null) {
   for (const it of serverItems) map.set(it.id, it);
   for (const it of localItems) {
     if (it._deleted) {
-      map.delete(it.id);
+      const prev = map.get(it.id);
+      if (!prev || (it.updatedAt || '') >= (prev.updatedAt || '')) map.delete(it.id);
       continue;
     }
     const prev = map.get(it.id);
@@ -101,12 +153,265 @@ function mergeStaticMistakes(serverItems = [], localItems = null) {
   return Array.from(map.values());
 }
 
-function saveStaticMistakesList(items) {
+function saveStaticMistakesList(items, markDirty = true) {
   const st = readLocalStaticState();
   st.mistakes = items;
   writeLocalStaticState(st);
   state.mistakes = summarizeMistakeItems(items.filter((it) => !it._deleted));
+  if (markDirty && IS_STATIC) state.cloudDirty = true;
   updateMistakeNavBadge();
+  updateCloudSyncIndicator();
+}
+
+// ---------------- Mobile Direct GitHub Cloud Sync ----------------
+
+function readCloudConfig() {
+  const defaultRepo = state.overview?.githubRepo
+    ? `${state.overview.githubRepo.owner}/${state.overview.githubRepo.repo}`
+    : 'Sindy-Linxinru/-Learning-notes.';
+  const defaultBranch = state.overview?.githubRepo?.branch || 'main';
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CLOUD_CONFIG_KEY) || '{}');
+    return {
+      repoFull: (parsed.repoFull || defaultRepo).trim(),
+      branch: (parsed.branch || defaultBranch).trim(),
+      token: (parsed.token || '').trim(),
+      lastSyncedAt: parsed.lastSyncedAt || '',
+    };
+  } catch {
+    return { repoFull: defaultRepo, branch: defaultBranch, token: '', lastSyncedAt: '' };
+  }
+}
+
+function writeCloudConfig(next) {
+  try {
+    localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(next));
+  } catch {}
+  updateCloudSyncIndicator();
+}
+
+function updateCloudSyncIndicator() {
+  if (!IS_STATIC) return;
+  const cfg = readCloudConfig();
+  const dot = $('#cloudSyncDot');
+  const lbl = $('#cloudSyncLabel');
+  if (dot && lbl) {
+    dot.className = 'git-dot';
+    if (!cfg.token) {
+      lbl.textContent = '云同步';
+    } else if (state.cloudDirty) {
+      dot.classList.add('dirty');
+      lbl.textContent = '待云同步';
+    } else {
+      dot.classList.add('clean');
+      lbl.textContent = '已云同步';
+    }
+  }
+  const summary = $('#cloudSyncSummary');
+  if (summary) {
+    if (!cfg.token) {
+      summary.innerHTML = `<div>状态：<strong>未绑定密钥</strong>（当前刷题仅保存在本机浏览器，朋友互不干扰）</div>`;
+    } else {
+      summary.innerHTML = `<div>目标仓库：<code>${escapeHtml(cfg.repoFull)}</code>（<code>${escapeHtml(cfg.branch)}</code>）</div>
+        <div style="margin-top:3px;">状态：${state.cloudDirty ? '<strong>有未推送的错题更新</strong>' : '已与云端保持一致'}${cfg.lastSyncedAt ? ` · 上次同步 ${escapeHtml(cfg.lastSyncedAt)}` : ''}</div>`;
+    }
+  }
+}
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToUtf8(b64) {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function parseRepoFull(repoFull) {
+  const parts = String(repoFull || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').split('/').filter(Boolean);
+  if (parts.length < 2) throw new Error('仓库格式应为 owner/repo，例如 Sindy-Linxinru/-Learning-notes.');
+  return { owner: parts[0], repo: parts[1] };
+}
+
+function encodeGitHubPath(filePath) {
+  return filePath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+}
+
+async function ghGetFile(cfg, filePath) {
+  const { owner, repo } = parseRepoFull(cfg.repoFull);
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeGitHubPath(filePath)}?ref=${encodeURIComponent(cfg.branch)}&t=${Date.now()}`;
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}),
+    },
+  });
+  if (res.status === 404) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `读取 GitHub 失败 (${res.status})`);
+  return { sha: data.sha, text: base64ToUtf8(data.content || '') };
+}
+
+async function ghPutFile(cfg, filePath, textContent, message, sha = null) {
+  const { owner, repo } = parseRepoFull(cfg.repoFull);
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeGitHubPath(filePath)}`;
+  const body = {
+    message,
+    content: utf8ToBase64(textContent),
+    branch: cfg.branch,
+    ...(sha ? { sha } : {}),
+  };
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.token}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('GitHub Token 鉴权失败：请确认已勾选目标仓库且 Contents 权限为 Read and write');
+    }
+    throw new Error(data.message || `写入 GitHub 失败 (${res.status})`);
+  }
+  return data;
+}
+
+function renderMistakesObsidianMdClient(rawItems = []) {
+  const bank = summarizeMistakeItems(rawItems);
+  const items = bank.items;
+  const today = bank.today;
+  const active = items
+    .filter((it) => it.status !== 'mastered')
+    .sort((a, b) => (a.nextReviewDate || '').localeCompare(b.nextReviewDate || ''));
+  const mastered = items
+    .filter((it) => it.status === 'mastered')
+    .sort((a, b) => (b.lastReviewedAt || b.addedAt || '').localeCompare(a.lastReviewedAt || a.addedAt || ''));
+
+  const lines = [
+    '---',
+    'tags:',
+    '  - 考公常识',
+    '  - 错题本',
+    `updated: ${today}`,
+    '---',
+    '',
+    '# 考公常识 · 错题本',
+    '',
+    `> 本文件由「每日精读」工作台自动同步生成，支持按 **1 / 3 / 7 / 15 天** 艾宾浩斯遗忘曲线多次复习。`,
+    `> 当前进度：待复习 **${bank.stats.dueToday}** 题 · 未掌握 **${active.length}** 题 · 已掌握 **${mastered.length}** 题（累计收录 ${items.length} 题，整体掌握率 ${bank.stats.masteryRate}%）`,
+    '',
+    '## 📊 模块薄弱点与掌握统计',
+    '',
+    '| 考公模块 | 收录错题 | 未掌握 | 已掌握 | 累计答错次数 | 掌握率 |',
+    '| :--- | :---: | :---: | :---: | :---: | :---: |',
+    ...bank.moduleStats
+      .filter((m) => m.total > 0 || KAOGONG_MODULES.some((k) => k.key === m.module))
+      .map((m) => `| ${m.module} | ${m.total} | ${m.active} | ${m.mastered} | ${m.wrongCount} | ${m.total ? `${m.masteryRate}%` : '—'} |`),
+    '',
+  ];
+
+  const formatEntry = (it, idx) => {
+    const stageLabel =
+      it.status === 'mastered'
+        ? '已掌握'
+        : `第 ${Math.min((it.stage || 0) + 1, REVIEW_INTERVALS.length)}/${REVIEW_INTERVALS.length} 轮 · 下次复习 ${it.nextReviewDate || today}`;
+    const out = [
+      `### ${idx + 1}. [${it.module || '综合常识'}] ${it.tag || `第 ${it.qIndex} 题`}（${stageLabel}）`,
+      `- **来源**：[[${it.slug}|${it.articleDate || ''} ${it.articleTitle || it.slug}]]`,
+      `- **错题记录**：答错 ${it.wrongCount || 1} 次${it.lastWrongChoice ? `（上次误选 **${it.lastWrongChoice}**）` : ''} · 已复习 ${it.reviewCount || 0} 次`,
+      '',
+      it.prompt,
+      '',
+    ];
+    for (const opt of it.options || []) out.push(`- **${opt.key}.** ${opt.text}`);
+    out.push('');
+    if (it.note) {
+      out.push(`- **我的易错提醒**：${it.note}`);
+      out.push('');
+    }
+    out.push('> [!tip]- 点击展开答案与解析（先回忆再点开）');
+    out.push(`> **正确答案**：**${it.correctOption || '见解析'}**`);
+    for (const expLine of String(it.explanation || '').split(/\r?\n/)) out.push(`> ${expLine}`);
+    out.push('');
+    return out.join('\n');
+  };
+
+  lines.push('## 🔁 待复习与巩固', '');
+  if (!active.length) {
+    lines.push('*目前暂无未掌握的考公错题。在网页工作台做完「考公常识」检验题后，答错的题目会自动收录到这里。*', '');
+  } else {
+    active.forEach((it, i) => lines.push(formatEntry(it, i)));
+  }
+
+  lines.push('## ✅ 已掌握归档', '');
+  if (!mastered.length) {
+    lines.push('*暂无已掌握归档题目。*', '');
+  } else {
+    mastered.forEach((it, i) => lines.push(formatEntry(it, i)));
+  }
+  return lines.join('\n');
+}
+
+async function cloudPullMistakes() {
+  const cfg = readCloudConfig();
+  if (!cfg.token) throw new Error('请先填写并保存 GitHub Personal Access Token');
+  const remoteJson = await ghGetFile(cfg, 'app/kaogong-mistakes.json');
+  const remoteItems = remoteJson ? JSON.parse(remoteJson.text || '{}').items || [] : [];
+  const localSt = readLocalStaticState();
+  const merged = mergeStaticMistakes(remoteItems, localSt.mistakes);
+  saveStaticMistakesList(merged, false);
+  state.cloudDirty = false;
+  cfg.lastSyncedAt = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  writeCloudConfig(cfg);
+  renderMistakesView();
+  if (state.currentArticle) renderQuizWorkbench(state.currentArticle);
+  return merged.length;
+}
+
+async function cloudPushMistakes() {
+  const cfg = readCloudConfig();
+  if (!cfg.token) throw new Error('请先填写并保存 GitHub Personal Access Token');
+
+  // 1. Fetch latest remote JSON & MD SHAs to merge cleanly without overwriting PC edits
+  const [remoteJson, remoteMd] = await Promise.all([
+    ghGetFile(cfg, 'app/kaogong-mistakes.json'),
+    ghGetFile(cfg, 'notes/考公常识/错题本.md'),
+  ]);
+  const remoteItems = remoteJson ? JSON.parse(remoteJson.text || '{}').items || [] : [];
+  const localSt = readLocalStaticState();
+  const merged = mergeStaticMistakes(remoteItems, localSt.mistakes).map((it) => ({
+    ...it,
+    module: classifyKaogongModule(it),
+  }));
+
+  const jsonPayload = JSON.stringify(
+    { updatedAt: new Date().toISOString(), intervals: REVIEW_INTERVALS, items: merged },
+    null,
+    2
+  );
+  const mdPayload = renderMistakesObsidianMdClient(merged);
+  const stamp = `${getLocalDateStr(0)} ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)}`;
+
+  await ghPutFile(cfg, 'app/kaogong-mistakes.json', jsonPayload, `sync(mobile): 更新考公错题数据 (${stamp})`, remoteJson?.sha || null);
+  await ghPutFile(cfg, 'notes/考公常识/错题本.md', mdPayload, `sync(mobile): 更新 Obsidian 考公错题本 (${stamp})`, remoteMd?.sha || null);
+
+  saveStaticMistakesList(merged, false);
+  state.cloudDirty = false;
+  cfg.lastSyncedAt = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  writeCloudConfig(cfg);
+  renderMistakesView();
+  if (state.currentArticle) renderQuizWorkbench(state.currentArticle);
+  return merged.length;
 }
 
 function updateMistakeNavBadge() {
@@ -1101,6 +1406,7 @@ async function collectKaogongMistakes(article, records = []) {
           articleTitle: article.title,
           articleDate: article.date,
           domain: article.domain,
+          module: classifyKaogongModule({ tag: q.tag, articleTitle: article.title, prompt: q.prompt, explanation: q.explanation }),
           qIndex: rec.qIndex,
           tag: q.tag || '',
           prompt: q.prompt,
@@ -1253,9 +1559,11 @@ function renderMistakesView() {
   const hintEl = $('#mistakesSyncHint');
   if (hintEl) {
     hintEl.innerHTML = IS_STATIC
-      ? '在线刷题与复习进度保存在当前浏览器；本地工作台同步至 Obsidian'
+      ? '点左侧「同步到 GitHub」可双向同步至电脑与 Obsidian'
       : '自动同步至 Obsidian：<code>notes/考公常识/错题本.md</code>';
   }
+
+  renderMistakesModuleStats(bank);
 
   let list = [];
   if (state.mistakeFilter === 'due') {
@@ -1270,6 +1578,10 @@ function renderMistakesView() {
     list = items
       .filter((it) => it.status === 'mastered')
       .sort((a, b) => (b.lastReviewedAt || b.addedAt || '').localeCompare(a.lastReviewedAt || a.addedAt || ''));
+  }
+
+  if (state.mistakeModuleFilter) {
+    list = list.filter((it) => (it.module || classifyKaogongModule(it)) === state.mistakeModuleFilter);
   }
 
   // Keep recently-answered cards visible in current view until user refreshes/switches tab
@@ -1385,6 +1697,7 @@ function renderMistakesView() {
           <div class="mistake-card-head">
             <div class="mistake-head-left">
               ${scheduleBadge}
+              <span class="tag-soft">${escapeHtml(it.module || classifyKaogongModule(it))}</span>
               ${it.tag ? `<span class="quiz-tag">${escapeHtml(it.tag)}</span>` : ''}
             </div>
             <div class="mistake-head-right">
@@ -1513,6 +1826,82 @@ function renderMistakesView() {
       }
     });
     inp.addEventListener('change', saveNote);
+  });
+}
+
+function renderMistakesModuleStats(bank) {
+  const card = $('#mistakesModuleStatsCard');
+  if (!card) return;
+  const modStats = bank.moduleStats || [];
+  const totalMistakes = bank.stats?.total || 0;
+  const masteryRate = bank.stats?.masteryRate || 0;
+
+  // Find weakest module (most unmastered, tie-break by total wrongCount)
+  const weakSorted = [...modStats]
+    .filter((m) => m.total > 0)
+    .sort((a, b) => b.active - a.active || b.wrongCount - a.wrongCount || b.total - a.total);
+  const weakest = weakSorted.find((m) => m.active > 0) || weakSorted[0] || null;
+
+  const insightHtml = totalMistakes === 0
+    ? `<span class="module-insight-muted">积累错题后，自动定位薄弱模块</span>`
+    : weakest && weakest.active > 0
+    ? `<span class="module-insight-pill">当前最需巩固：<strong>${escapeHtml(weakest.module)}</strong>（未掌握 ${weakest.active} 题 · 错 ${weakest.wrongCount} 次）</span>`
+    : `<span class="module-insight-pill is-sage">所有错题均已掌握 · 整体掌握率 ${masteryRate}%</span>`;
+
+  const displayRows = [...modStats].sort((a, b) => {
+    if (a.total === 0 && b.total === 0) return 0;
+    if (a.total === 0) return 1;
+    if (b.total === 0) return -1;
+    return b.active - a.active || b.wrongCount - a.wrongCount || b.total - a.total;
+  });
+
+  const rowsHtml = displayRows
+    .map((m) => {
+      const isSelected = state.mistakeModuleFilter === m.module;
+      const isWeakTop = weakest && weakest.active > 0 && weakest.module === m.module;
+      const barPct = m.total > 0 ? m.masteryRate : 0;
+      return `
+        <button type="button" class="module-stat-row ${isSelected ? 'selected' : ''} ${m.total === 0 ? 'empty' : ''}" data-mod-filter="${escapeHtml(m.module)}">
+          <div class="module-stat-name">
+            <span>${escapeHtml(m.module)}</span>
+            ${isWeakTop ? `<span class="weak-tag">易错</span>` : ''}
+          </div>
+          <div class="module-bar-track">
+            <div class="module-bar-fill ${m.total > 0 && m.active === 0 ? 'is-full' : ''}" style="width:${barPct}%"></div>
+          </div>
+          <div class="module-stat-meta">
+            ${
+              m.total > 0
+                ? `<span>错 <strong>${m.wrongCount}</strong> 次</span><span class="meta-sep">·</span><span>掌握 ${m.mastered}/${m.total} (${m.masteryRate}%)</span>`
+                : `<span>暂无错题</span>`
+            }
+          </div>
+        </button>
+      `;
+    })
+    .join('');
+
+  card.innerHTML = `
+    <div class="module-stats-head">
+      <div class="module-stats-title-row">
+        <span class="module-stats-title">模块薄弱点与掌握统计</span>
+        ${state.mistakeModuleFilter ? `<button type="button" class="text-link-btn" id="btnClearModFilter">✕ 清除筛选（${escapeHtml(state.mistakeModuleFilter)}）</button>` : ''}
+      </div>
+      ${insightHtml}
+    </div>
+    <div class="module-stats-grid">${rowsHtml}</div>
+  `;
+
+  card.querySelectorAll('[data-mod-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mod = btn.dataset.modFilter;
+      state.mistakeModuleFilter = state.mistakeModuleFilter === mod ? '' : mod;
+      renderMistakesView();
+    });
+  });
+  $('#btnClearModFilter')?.addEventListener('click', () => {
+    state.mistakeModuleFilter = '';
+    renderMistakesView();
   });
 }
 
@@ -1822,6 +2211,95 @@ function bindGlobalEvents() {
     } catch {}
   });
 
+  // Cloud Direct GitHub Sync Modal (Static / Mobile mode)
+  const openCloudModal = () => {
+    const cfg = readCloudConfig();
+    $('#cloudRepoInput').value = cfg.repoFull;
+    $('#cloudTokenInput').value = cfg.token;
+    $('#cloudErrorBanner').hidden = true;
+    updateCloudSyncIndicator();
+    $('#cloudSyncModal').hidden = false;
+  };
+  $('#btnCloudSync')?.addEventListener('click', openCloudModal);
+  $('#btnMistakesCloudSync')?.addEventListener('click', openCloudModal);
+  const closeCloudModal = () => ($('#cloudSyncModal').hidden = true);
+  $('#btnCloseCloudModal')?.addEventListener('click', closeCloudModal);
+  $('#cloudSyncModal')?.addEventListener('click', (e) => {
+    if (e.target === $('#cloudSyncModal')) closeCloudModal();
+  });
+
+  $('#btnSaveCloudConfig')?.addEventListener('click', () => {
+    const errBox = $('#cloudErrorBanner');
+    errBox.hidden = true;
+    const repoFull = $('#cloudRepoInput').value.trim();
+    const token = $('#cloudTokenInput').value.trim();
+    try {
+      parseRepoFull(repoFull);
+      const prev = readCloudConfig();
+      writeCloudConfig({ ...prev, repoFull, token });
+      showToast(token ? '已保存本机同步密钥' : '已更新仓库配置');
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    }
+  });
+
+  $('#btnClearCloudToken')?.addEventListener('click', () => {
+    const prev = readCloudConfig();
+    writeCloudConfig({ ...prev, token: '' });
+    $('#cloudTokenInput').value = '';
+    showToast('已清除本机密钥');
+  });
+
+  $('#btnCloudPull')?.addEventListener('click', async () => {
+    const btn = $('#btnCloudPull');
+    const errBox = $('#cloudErrorBanner');
+    errBox.hidden = true;
+    // Save latest input values first
+    const prev = readCloudConfig();
+    writeCloudConfig({
+      ...prev,
+      repoFull: $('#cloudRepoInput').value.trim() || prev.repoFull,
+      token: $('#cloudTokenInput').value.trim(),
+    });
+    btn.disabled = true;
+    btn.textContent = '拉取中…';
+    try {
+      const count = await cloudPullMistakes();
+      showToast(`已拉取云端最新错题（共 ${count} 题）`);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⬇ 拉取云端';
+    }
+  });
+
+  $('#btnCloudPush')?.addEventListener('click', async () => {
+    const btn = $('#btnCloudPush');
+    const errBox = $('#cloudErrorBanner');
+    errBox.hidden = true;
+    const prev = readCloudConfig();
+    writeCloudConfig({
+      ...prev,
+      repoFull: $('#cloudRepoInput').value.trim() || prev.repoFull,
+      token: $('#cloudTokenInput').value.trim(),
+    });
+    btn.disabled = true;
+    btn.textContent = '正在同步…';
+    try {
+      const count = await cloudPushMistakes();
+      showToast(`已同步 ${count} 道错题到 GitHub 与 Obsidian！`);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⬆ 推送到 GitHub';
+    }
+  });
+
   // Git Modal
   $('#btnGitSync')?.addEventListener('click', async () => {
     $('#gitErrorBanner').hidden = true;
@@ -1877,8 +2355,10 @@ function bindGlobalEvents() {
       $('#gitCommitMsgInput').value = '';
       if (resp.status) renderGitModalContent(resp.status);
       loadGitStatus();
-      if (resp.pushed) showToast(resp.committed ? '已提交并推送到 GitHub！' : '远程已是最新');
-      else if (resp.pushError) {
+      if (resp.pushed) {
+        showToast(resp.committed ? '已双向同步并推送到 GitHub！' : '已与 GitHub 同步为最新');
+        await loadOverview(true);
+      } else if (resp.pushError) {
         errBox.textContent = resp.pushError;
         errBox.hidden = false;
       }
@@ -1895,8 +2375,8 @@ function bindGlobalEvents() {
 window.addEventListener('DOMContentLoaded', async () => {
   if (IS_STATIC) {
     document.body.classList.add('static-mode');
-    const badge = $('#staticModeBadge');
-    if (badge) badge.hidden = false;
+    $$('.static-only').forEach((el) => (el.hidden = false));
+    updateCloudSyncIndicator();
   }
   if (isMobileViewport()) {
     state.hideSidebar = true;

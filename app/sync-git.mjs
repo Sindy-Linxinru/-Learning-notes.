@@ -47,8 +47,16 @@ async function main() {
   }
 
   const branch = (await runGit(['rev-parse', '--abbrev-ref', 'HEAD'])).stdout || 'main';
+  try {
+    await runGit(['pull', '--rebase', 'origin', branch]);
+  } catch (pullErr) {
+    try {
+      await runGit(['rebase', '--abort']);
+    } catch {}
+    throw new Error(`拉取远程更新失败（可能存在冲突）：${pullErr.stderr || pullErr.message}`);
+  }
   await runGit(['push', '-u', 'origin', branch]);
-  console.log(`[Git] 已推送至 origin/${branch} (${remote})`);
+  console.log(`[Git] 已同步并推送至 origin/${branch} (${remote})`);
 }
 
 main().catch((err) => {
