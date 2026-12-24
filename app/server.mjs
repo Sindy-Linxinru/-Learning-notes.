@@ -17,6 +17,9 @@ const LOG_PATH = path.join(ROOT_DIR, 'learning-log.md');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
+const MISTAKES_JSON_PATH = path.join(__dirname, 'kaogong-mistakes.json');
+const MISTAKES_MD_PATH = path.join(ROOT_DIR, 'notes', '考公常识', '错题本.md');
+const REVIEW_INTERVALS = [1, 3, 7, 15];
 
 const PORT = Number(process.env.PORT || 3456);
 const HOST = '127.0.0.1';
@@ -59,6 +62,271 @@ async function readState() {
 async function writeState(state) {
   await ensureDataDir();
   await fs.writeFile(STATE_PATH, JSON.stringify(state, null, 2), 'utf-8');
+}
+
+// ---------------- Kaogong Mistake Bank & Obsidian Sync ----------------
+
+function getLocalDateStr(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function summarizeMistakeBank(items = []) {
+  const today = getLocalDateStr(0);
+  const activeItems = items.filter((it) => it.status !== 'mastered');
+  const dueToday = activeItems.filter((it) => !it.nextReviewDate || it.nextReviewDate <= today).length;
+  const mastered = items.length - activeItems.length;
+  return {
+    today,
+    intervals: REVIEW_INTERVALS,
+    stats: {
+      total: items.length,
+      active: activeItems.length,
+      dueToday,
+      mastered,
+    },
+    items,
+  };
+}
+
+async function readMistakeItems() {
+  try {
+    const raw = await fs.readFile(MISTAKES_JSON_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed.items) ? parsed.items : [];
+  } catch {
+    return [];
+  }
+}
+
+async function renderMistakesObsidianMd(items = []) {
+  const today = getLocalDateStr(0);
+  const active = items
+    .filter((it) => it.status !== 'mastered')
+    .sort((a, b) => (a.nextReviewDate || '').localeCompare(b.nextReviewDate || ''));
+  const mastered = items
+    .filter((it) => it.status === 'mastered')
+    .sort((a, b) => (b.lastReviewedAt || b.addedAt || '').localeCompare(a.lastReviewedAt || a.addedAt || ''));
+  const dueCount = active.filter((it) => !it.nextReviewDate || it.nextReviewDate <= today).length;
+
+  const lines = [
+    '---',
+    'tags:',
+    '  - 考公常识',
+    '  - 错题本',
+    `updated: ${today}`,
+    '---',
+    '',
+    '# 考公常识 · 错题本',
+    '',
+    `> 本文件由「每日精读」工作台自动同步生成，支持按 **1 / 3 / 7 / 15 天** 艾宾浩斯遗忘曲线多次复习。`,
+    `> 当前进度：待复习 **${dueCount}** 题 · 未掌握 **${active.length}** 题 · 已掌握 **${mastered.length}** 题（累计收录 ${items.length} 题）`,
+    '',
+  ];
+
+  const formatEntry = (it, idx) => {
+    const stageLabel =
+      it.status === 'mastered'
+        ? '已掌握'
+        : `第 ${Math.min((it.stage || 0) + 1, REVIEW_INTERVALS.length)}/${REVIEW_INTERVALS.length} 轮 · 下次复习 ${it.nextReviewDate || today}`;
+    const out = [
+      `### ${idx + 1}. ${it.tag || `第 ${it.qIndex} 题`}（${stageLabel}）`,
+      `- **来源**：[[${it.slug}|${it.articleDate || ''} ${it.articleTitle || it.slug}]]`,
+      `- **错题记录**：答错 ${it.wrongCount || 1} 次${it.lastWrongChoice ? `（上次误选 **${it.lastWrongChoice}**）` : ''} · 已复习 ${it.reviewCount || 0} 次`,
+      '',
+      it.prompt,
+      '',
+    ];
+    for (const opt of it.options || []) {
+      out.push(`- **${opt.key}.** ${opt.text}`);
+    }
+    out.push('');
+    if (it.note) {
+      out.push(`- **我的易错提醒**：${it.note}`);
+      out.push('');
+    }
+    out.push('> [!tip]- 点击展开答案与解析（先回忆再点开）');
+    out.push(`> **正确答案**：**${it.correctOption || '见解析'}**`);
+    for (const expLine of String(it.explanation || '').split(/\r?\n/)) {
+      out.push(`> ${expLine}`);
+    }
+    out.push('');
+    return out.join('\n');
+  };
+
+  lines.push('## 🔁 待复习与巩固');
+  lines.push('');
+  if (active.length === 0) {
+    lines.push('*目前暂无未掌握的考公错题。在网页工作台做完「考公常识」检验题后，答错的题目会自动收录到这里。*');
+    lines.push('');
+  } else {
+    active.forEach((it, i) => lines.push(formatEntry(it, i)));
+  }
+
+  lines.push('## ✅ 已掌握归档');
+  lines.push('');
+  if (mastered.length === 0) {
+    lines.push('*暂无已掌握归档题目。*');
+    lines.push('');
+  } else {
+    mastered.forEach((it, i) => lines.push(formatEntry(it, i)));
+  }
+
+  await fs.mkdir(path.dirname(MISTAKES_MD_PATH), { recursive: true });
+  await fs.writeFile(MISTAKES_MD_PATH, lines.join('\n'), 'utf-8');
+}
+
+async function saveMistakeItems(items) {
+  const payload = {
+    updatedAt: new Date().toISOString(),
+    intervals: REVIEW_INTERVALS,
+    items,
+  };
+  await fs.writeFile(MISTAKES_JSON_PATH, JSON.stringify(payload, null, 2), 'utf-8');
+  await renderMistakesObsidianMd(items);
+  return summarizeMistakeBank(items);
+}
+
+async function recordKaogongMistakes(records = []) {
+  const items = await readMistakeItems();
+  const byId = new Map(items.map((it) => [it.id, it]));
+  const today = getLocalDateStr(0);
+  const tomorrow = getLocalDateStr(REVIEW_INTERVALS[0]);
+  const detailCache = new Map();
+  let added = 0;
+  let updated = 0;
+
+  for (const rec of records) {
+    const slug = path.basename(String(rec.slug || '')).replace(/\.md$/i, '');
+    const qIndex = Number(rec.qIndex);
+    if (!slug || !qIndex) continue;
+
+    let detail = detailCache.get(slug);
+    if (!detail) {
+      try {
+        detail = await getArticleDetail(slug);
+        detailCache.set(slug, detail);
+      } catch {
+        continue;
+      }
+    }
+    if (detail.domain !== '考公常识') continue;
+
+    const q = (detail.quiz?.questions || []).find((item) => item.index === qIndex);
+    if (!q) continue;
+
+    const id = `${slug}#q${qIndex}`;
+    const existing = byId.get(id);
+    const userChoice = String(rec.userChoice || '').trim().toUpperCase();
+
+    if (existing) {
+      existing.prompt = q.prompt;
+      existing.options = q.options || [];
+      existing.correctOption = q.correctOption || existing.correctOption;
+      existing.explanation = q.explanation || existing.explanation;
+      existing.tag = q.tag || existing.tag;
+      if (rec.isWrong !== false) {
+        existing.wrongCount = (existing.wrongCount || 0) + 1;
+        if (userChoice) existing.lastWrongChoice = userChoice;
+        existing.stage = 0;
+        existing.streak = 0;
+        existing.status = 'active';
+        existing.nextReviewDate = tomorrow;
+      } else if (existing.status === 'mastered') {
+        existing.status = 'active';
+        existing.stage = 0;
+        existing.nextReviewDate = today;
+      }
+      existing.updatedAt = new Date().toISOString();
+      updated++;
+    } else {
+      const nextItem = {
+        id,
+        slug,
+        articleTitle: detail.title,
+        articleDate: detail.date,
+        domain: detail.domain,
+        qIndex,
+        tag: q.tag || '',
+        prompt: q.prompt,
+        options: q.options || [],
+        correctOption: q.correctOption || '',
+        explanation: q.explanation || '',
+        lastWrongChoice: userChoice,
+        wrongCount: rec.isWrong === false ? 0 : 1,
+        reviewCount: 0,
+        streak: 0,
+        stage: 0,
+        status: 'active',
+        addedAt: today,
+        lastReviewedAt: null,
+        nextReviewDate: tomorrow,
+        note: '',
+        updatedAt: new Date().toISOString(),
+      };
+      items.unshift(nextItem);
+      byId.set(id, nextItem);
+      added++;
+    }
+  }
+
+  const bank = await saveMistakeItems(items);
+  return { added, updated, bank };
+}
+
+async function reviewKaogongMistake(id, { result, chosenOption = '', note } = {}) {
+  const items = await readMistakeItems();
+  const item = items.find((it) => it.id === id);
+  if (!item) return null;
+
+  const today = getLocalDateStr(0);
+  if (note !== undefined) item.note = String(note).trim();
+
+  if (result === 'correct') {
+    item.reviewCount = (item.reviewCount || 0) + 1;
+    item.streak = (item.streak || 0) + 1;
+    item.stage = (item.stage || 0) + 1;
+    item.lastReviewedAt = today;
+    if (item.stage >= REVIEW_INTERVALS.length) {
+      item.status = 'mastered';
+      item.nextReviewDate = null;
+    } else {
+      item.status = 'active';
+      item.nextReviewDate = getLocalDateStr(REVIEW_INTERVALS[item.stage]);
+    }
+  } else if (result === 'wrong') {
+    item.reviewCount = (item.reviewCount || 0) + 1;
+    item.wrongCount = (item.wrongCount || 0) + 1;
+    item.streak = 0;
+    item.stage = 0;
+    item.status = 'active';
+    item.lastReviewedAt = today;
+    if (chosenOption) item.lastWrongChoice = String(chosenOption).toUpperCase();
+    item.nextReviewDate = getLocalDateStr(REVIEW_INTERVALS[0]);
+  } else if (result === 'mastered') {
+    item.status = 'mastered';
+    item.stage = REVIEW_INTERVALS.length;
+    item.lastReviewedAt = today;
+    item.nextReviewDate = null;
+  } else if (result === 'reset') {
+    item.status = 'active';
+    item.stage = 0;
+    item.streak = 0;
+    item.nextReviewDate = today;
+  }
+
+  item.updatedAt = new Date().toISOString();
+  const bank = await saveMistakeItems(items);
+  return { item, bank };
+}
+
+async function deleteKaogongMistake(id) {
+  const items = await readMistakeItems();
+  const next = items.filter((it) => it.id !== id);
+  if (next.length === items.length) return null;
+  return await saveMistakeItems(next);
 }
 
 // ---------------- Markdown Parsers ----------------
@@ -460,7 +728,7 @@ async function updateLearningLogStatus({ slug, filename, date, statusText }) {
     const matchesSlug =
       (slug && linkCell.includes(slug)) ||
       (filename && linkCell.includes(filename)) ||
-      (date && dateCell === date);
+      (!slug && !filename && date && dateCell === date);
 
     if (matchesSlug) {
       cells[5] = ` ${statusText.replace(/\|/g, '｜').trim()} `;
@@ -566,10 +834,11 @@ function matchDomainCanonical(rawDomain, canonicalDomains) {
 }
 
 async function buildOverview() {
-  const [profileRaw, logRaw, state] = await Promise.all([
+  const [profileRaw, logRaw, state, mistakeItems] = await Promise.all([
     fs.readFile(PROFILE_PATH, 'utf-8').catch(() => ''),
     fs.readFile(LOG_PATH, 'utf-8').catch(() => ''),
     readState(),
+    readMistakeItems(),
   ]);
 
   const profile = parseProfileMarkdown(profileRaw);
@@ -588,7 +857,7 @@ async function buildOverview() {
     const fullPath = path.join(ARTICLES_DIR, filename);
     const raw = await fs.readFile(fullPath, 'utf-8');
     const parsed = parseArticleMarkdown(filename, raw);
-    const logEntry = logBySlug.get(parsed.slug) || logs.find((l) => l.date === parsed.date) || null;
+    const logEntry = logBySlug.get(parsed.slug) || null;
     const userState = state.articles[parsed.slug] || null;
     const canonicalDomain = matchDomainCanonical(logEntry?.domain || parsed.domain, profile.domains);
 
@@ -643,6 +912,7 @@ async function buildOverview() {
     profile,
     logs,
     articles,
+    mistakes: summarizeMistakeBank(mistakeItems),
     preferences: state.preferences || {},
     stats: {
       totalArticles: articles.length,
@@ -671,7 +941,7 @@ async function getArticleDetail(slug) {
   const parsed = parseArticleMarkdown(filename, raw);
   const profile = parseProfileMarkdown(profileRaw);
   const logs = parseLearningLogMarkdown(logRaw);
-  const logEntry = logs.find((l) => l.slug === safeSlug || l.date === parsed.date) || null;
+  const logEntry = logs.find((l) => l.slug === safeSlug) || null;
   const canonicalDomain = matchDomainCanonical(logEntry?.domain || parsed.domain, profile.domains);
   const userState = state.articles[safeSlug] || {
     answers: {},
@@ -1116,6 +1386,36 @@ const server = http.createServer(async (req, res) => {
       await updateProfileCluesList((existing) => existing.filter((_, i) => i !== idx));
       const gitSync = await maybeAutoSyncGit('sync: 整理待探索线索列表');
       return sendJson(res, 200, { ok: true, gitSync });
+    }
+
+    // Kaogong Mistake Bank endpoints
+    if (method === 'GET' && pathname === '/api/mistakes') {
+      const items = await readMistakeItems();
+      return sendJson(res, 200, summarizeMistakeBank(items));
+    }
+
+    if (method === 'POST' && pathname === '/api/mistakes/record') {
+      const body = await parseJsonBody(req);
+      const list = Array.isArray(body.items) ? body.items : [body];
+      const resData = await recordKaogongMistakes(list);
+      return sendJson(res, 200, { ok: true, ...resData });
+    }
+
+    const mistakeReviewMatch = pathname.match(/^\/api\/mistakes\/([^/]+)\/review$/);
+    if (method === 'POST' && mistakeReviewMatch) {
+      const id = decodeURIComponent(mistakeReviewMatch[1]);
+      const body = await parseJsonBody(req);
+      const updated = await reviewKaogongMistake(id, body);
+      if (!updated) return sendJson(res, 404, { error: '未找到该错题记录' });
+      return sendJson(res, 200, { ok: true, ...updated });
+    }
+
+    const mistakeDelMatch = pathname.match(/^\/api\/mistakes\/([^/]+)$/);
+    if (method === 'DELETE' && mistakeDelMatch) {
+      const id = decodeURIComponent(mistakeDelMatch[1]);
+      const bank = await deleteKaogongMistake(id);
+      if (!bank) return sendJson(res, 404, { error: '未找到该错题记录' });
+      return sendJson(res, 200, { ok: true, bank });
     }
 
     // Save UI preferences (theme, font size, etc.)

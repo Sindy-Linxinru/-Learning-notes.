@@ -19,7 +19,7 @@ const state = {
   overview: null,
   currentArticle: null,
   gitStatus: null,
-  activeView: 'reader', // 'reader' | 'archive'
+  activeView: 'reader', // 'reader' | 'mistakes' | 'archive'
   themeIndex: 0,
   fontIndex: 1,
   hideSidebar: false,
@@ -29,6 +29,9 @@ const state = {
   collapsedVolumes: new Set(),
   saveTimer: null,
   logFilters: { search: '', domain: '' },
+  mistakes: { today: '', intervals: [1, 3, 7, 15], stats: { total: 0, active: 0, dueToday: 0, mastered: 0 }, items: [] },
+  mistakeFilter: 'due', // 'due' | 'active' | 'mastered'
+  mistakeSession: {}, // { [id]: { revealed, chosen, outcome, message } }
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -45,9 +48,82 @@ function escapeHtml(str = '') {
 function readLocalStaticState() {
   try {
     const parsed = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '{}');
-    return { articles: parsed.articles || {}, preferences: parsed.preferences || {} };
+    return {
+      articles: parsed.articles || {},
+      preferences: parsed.preferences || {},
+      mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : null,
+    };
   } catch {
-    return { articles: {}, preferences: {} };
+    return { articles: {}, preferences: {}, mistakes: null };
+  }
+}
+
+function getLocalDateStr(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const REVIEW_INTERVALS = [1, 3, 7, 15];
+
+function summarizeMistakeItems(items = []) {
+  const today = getLocalDateStr(0);
+  const activeItems = items.filter((it) => it.status !== 'mastered');
+  const dueToday = activeItems.filter((it) => !it.nextReviewDate || it.nextReviewDate <= today).length;
+  return {
+    today,
+    intervals: REVIEW_INTERVALS,
+    stats: {
+      total: items.length,
+      active: activeItems.length,
+      dueToday,
+      mastered: items.length - activeItems.length,
+    },
+    items,
+  };
+}
+
+function mergeStaticMistakes(serverItems = [], localItems = null) {
+  if (!Array.isArray(localItems)) return serverItems;
+  const map = new Map();
+  for (const it of serverItems) map.set(it.id, it);
+  for (const it of localItems) {
+    if (it._deleted) {
+      map.delete(it.id);
+      continue;
+    }
+    const prev = map.get(it.id);
+    if (!prev || (it.updatedAt || '') >= (prev.updatedAt || '')) {
+      map.set(it.id, it);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function saveStaticMistakesList(items) {
+  const st = readLocalStaticState();
+  st.mistakes = items;
+  writeLocalStaticState(st);
+  state.mistakes = summarizeMistakeItems(items.filter((it) => !it._deleted));
+  updateMistakeNavBadge();
+}
+
+function updateMistakeNavBadge() {
+  const badge = $('#navMistakeBadge');
+  if (!badge) return;
+  const due = state.mistakes?.stats?.dueToday || 0;
+  const active = state.mistakes?.stats?.active || 0;
+  if (due > 0) {
+    badge.textContent = due;
+    badge.className = 'nav-badge is-due';
+    badge.hidden = false;
+  } else if (active > 0) {
+    badge.textContent = active;
+    badge.className = 'nav-badge';
+    badge.hidden = false;
+  } else {
+    badge.hidden = true;
   }
 }
 
@@ -285,11 +361,21 @@ async function loadOverview(keepArticle = true) {
   }
   state.overview = data;
 
+  if (IS_STATIC) {
+    const localSt = readLocalStaticState();
+    const merged = mergeStaticMistakes(data.mistakes?.items || [], localSt.mistakes);
+    state.mistakes = summarizeMistakeItems(merged);
+  } else {
+    state.mistakes = data.mistakes || summarizeMistakeItems([]);
+  }
+  updateMistakeNavBadge();
+
   if (data.preferences?.theme && !state._prefsLoaded) applyTheme(data.preferences.theme);
   if (typeof data.preferences?.fontIndex === 'number' && !state._prefsLoaded) applyFontIndex(data.preferences.fontIndex);
   state._prefsLoaded = true;
 
   renderArticleSidebar();
+  renderMistakesView();
   renderArchiveView();
   loadGitStatus();
 
@@ -328,6 +414,12 @@ function switchView(viewId) {
   $$('.view-section').forEach((sec) => {
     sec.classList.toggle('active', sec.id === `view-${viewId}`);
   });
+  if (viewId === 'mistakes') {
+    if (state.mistakeFilter === 'due' && (state.mistakes?.stats?.dueToday || 0) === 0 && (state.mistakes?.stats?.active || 0) > 0) {
+      state.mistakeFilter = 'active';
+    }
+    renderMistakesView();
+  }
   if (viewId !== 'reader') $('#readingProgressBar').style.width = '0%';
   else updateScrollProgress();
 }
@@ -684,12 +776,26 @@ function renderQuizWorkbench(article) {
             </div>`
           : '';
 
+      const isKaogong = article.domain === '考公常识';
+      const mistakeId = `${article.slug}#q${q.index}`;
+      const existingMistake = isKaogong
+        ? (state.mistakes?.items || []).find((m) => m.id === mistakeId)
+        : null;
+      const mistakeActionHtml = isKaogong
+        ? existingMistake
+          ? `<button type="button" class="quiz-mistake-pill saved" data-mistake-goto="${escapeHtml(mistakeId)}" title="查看考公错题本">📌 已在错题本</button>`
+          : `<button type="button" class="quiz-mistake-pill" data-mistake-add="${q.index}" title="手动加入考公错题本反复复习">+ 错题本</button>`
+        : '';
+
       return `
         <div class="quiz-card">
           <div class="quiz-card-head">
             <span class="quiz-num">${q.index}</span>
             ${q.tag ? `<span class="quiz-tag">${escapeHtml(q.tag)}</span>` : ''}
-            ${gradeBadgeHtml}
+            <span class="quiz-head-right">
+              ${gradeBadgeHtml}
+              ${mistakeActionHtml}
+            </span>
           </div>
           <div class="quiz-prompt">${renderMarkdownWithMath(q.prompt, false)}</div>
           ${optionsHtml}
@@ -800,11 +906,51 @@ function renderQuizWorkbench(article) {
   });
 
   // Bind instant grade toggle
-  $('#btnToggleInstantGrade')?.addEventListener('click', () => {
-    article.userState.graded = !article.userState.graded;
+  $('#btnToggleInstantGrade')?.addEventListener('click', async () => {
+    const nextGraded = !article.userState.graded;
+    article.userState.graded = nextGraded;
     renderQuizWorkbench(article);
     scheduleSaveQuizDraft();
-    if (article.userState.graded) showToast('已批改并展开解析');
+    if (nextGraded) {
+      if (article.domain === '考公常识') {
+        const wrongItems = (article.quiz?.questions || [])
+          .filter((q) => {
+            if (!q.correctOption) return false;
+            const picked = (article.userState?.choices?.[String(q.index)] || '').toUpperCase();
+            return picked !== q.correctOption.toUpperCase();
+          })
+          .map((q) => ({
+            slug: article.slug,
+            qIndex: q.index,
+            userChoice: (article.userState?.choices?.[String(q.index)] || '').toUpperCase(),
+            isWrong: true,
+          }));
+        if (wrongItems.length > 0) {
+          await collectKaogongMistakes(article, wrongItems);
+          renderQuizWorkbench(article);
+          showToast(`已批改 · ${wrongItems.length} 道考公错题已自动收入错题本`);
+          return;
+        }
+      }
+      showToast('已批改并展开解析');
+    }
+  });
+
+  // Bind manual add/view Kaogong mistake buttons
+  wrap.querySelectorAll('[data-mistake-add]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const qIndex = Number(btn.dataset.mistakeAdd);
+      const picked = (article.userState?.choices?.[String(qIndex)] || '').toUpperCase();
+      await collectKaogongMistakes(article, [{ slug: article.slug, qIndex, userChoice: picked, isWrong: false }]);
+      renderQuizWorkbench(article);
+      showToast('已加入考公错题本');
+    });
+  });
+  wrap.querySelectorAll('[data-mistake-goto]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.mistakeFilter = 'active';
+      switchView('mistakes');
+    });
   });
 
   // Bind self-check buttons
@@ -918,7 +1064,459 @@ async function handleCopyForAi() {
   } catch {}
 }
 
-// ---------------- VIEW 2: Unified Learning Archive ----------------
+// ---------------- VIEW 2: KAOGONG MISTAKE REVIEW ----------------
+
+async function collectKaogongMistakes(article, records = []) {
+  if (!records.length || article.domain !== '考公常识') return;
+  if (IS_STATIC) {
+    const today = getLocalDateStr(0);
+    const tomorrow = getLocalDateStr(REVIEW_INTERVALS[0]);
+    const st = readLocalStaticState();
+    const current = mergeStaticMistakes(state.mistakes?.items || [], st.mistakes);
+    const byId = new Map(current.map((it) => [it.id, it]));
+
+    for (const rec of records) {
+      const q = (article.quiz?.questions || []).find((item) => item.index === rec.qIndex);
+      if (!q) continue;
+      const id = `${article.slug}#q${rec.qIndex}`;
+      const existing = byId.get(id);
+      if (existing) {
+        if (rec.isWrong !== false) {
+          existing.wrongCount = (existing.wrongCount || 0) + 1;
+          if (rec.userChoice) existing.lastWrongChoice = rec.userChoice;
+          existing.stage = 0;
+          existing.streak = 0;
+          existing.status = 'active';
+          existing.nextReviewDate = tomorrow;
+        } else if (existing.status === 'mastered') {
+          existing.status = 'active';
+          existing.stage = 0;
+          existing.nextReviewDate = today;
+        }
+        existing.updatedAt = new Date().toISOString();
+      } else {
+        const nextItem = {
+          id,
+          slug: article.slug,
+          articleTitle: article.title,
+          articleDate: article.date,
+          domain: article.domain,
+          qIndex: rec.qIndex,
+          tag: q.tag || '',
+          prompt: q.prompt,
+          options: q.options || [],
+          correctOption: q.correctOption || '',
+          explanation: q.explanation || '',
+          lastWrongChoice: rec.userChoice || '',
+          wrongCount: rec.isWrong === false ? 0 : 1,
+          reviewCount: 0,
+          streak: 0,
+          stage: 0,
+          status: 'active',
+          addedAt: today,
+          lastReviewedAt: null,
+          nextReviewDate: tomorrow,
+          note: '',
+          updatedAt: new Date().toISOString(),
+        };
+        current.unshift(nextItem);
+        byId.set(id, nextItem);
+      }
+    }
+    saveStaticMistakesList(current);
+    renderMistakesView();
+    return;
+  }
+
+  try {
+    const resp = await apiFetch('/api/mistakes/record', {
+      method: 'POST',
+      body: JSON.stringify({ items: records }),
+    });
+    if (resp.bank) {
+      state.mistakes = resp.bank;
+      updateMistakeNavBadge();
+      renderMistakesView();
+      loadGitStatus();
+    }
+  } catch (err) {
+    showToast(`错题收录失败：${err.message}`, 'error');
+  }
+}
+
+async function submitMistakeReview(id, payload) {
+  if (IS_STATIC) {
+    const today = getLocalDateStr(0);
+    const items = [...(state.mistakes?.items || [])];
+    const item = items.find((it) => it.id === id);
+    if (!item) return null;
+    if (payload.note !== undefined) item.note = String(payload.note).trim();
+
+    if (payload.result === 'correct') {
+      item.reviewCount = (item.reviewCount || 0) + 1;
+      item.streak = (item.streak || 0) + 1;
+      item.stage = (item.stage || 0) + 1;
+      item.lastReviewedAt = today;
+      if (item.stage >= REVIEW_INTERVALS.length) {
+        item.status = 'mastered';
+        item.nextReviewDate = null;
+      } else {
+        item.status = 'active';
+        item.nextReviewDate = getLocalDateStr(REVIEW_INTERVALS[item.stage]);
+      }
+    } else if (payload.result === 'wrong') {
+      item.reviewCount = (item.reviewCount || 0) + 1;
+      item.wrongCount = (item.wrongCount || 0) + 1;
+      item.streak = 0;
+      item.stage = 0;
+      item.status = 'active';
+      item.lastReviewedAt = today;
+      if (payload.chosenOption) item.lastWrongChoice = payload.chosenOption;
+      item.nextReviewDate = getLocalDateStr(REVIEW_INTERVALS[0]);
+    } else if (payload.result === 'mastered') {
+      item.status = 'mastered';
+      item.stage = REVIEW_INTERVALS.length;
+      item.lastReviewedAt = today;
+      item.nextReviewDate = null;
+    } else if (payload.result === 'reset') {
+      item.status = 'active';
+      item.stage = 0;
+      item.streak = 0;
+      item.nextReviewDate = today;
+    }
+    item.updatedAt = new Date().toISOString();
+    saveStaticMistakesList(items);
+    return item;
+  }
+
+  const resp = await apiFetch(`/api/mistakes/${encodeURIComponent(id)}/review`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (resp.bank) {
+    state.mistakes = resp.bank;
+    updateMistakeNavBadge();
+    loadGitStatus();
+  }
+  return resp.item;
+}
+
+async function removeMistakeItem(id) {
+  if (IS_STATIC) {
+    const st = readLocalStaticState();
+    const prev = Array.isArray(st.mistakes) ? st.mistakes.filter((m) => m.id !== id) : [];
+    const remaining = (state.mistakes?.items || []).filter((m) => m.id !== id);
+    const mergedStore = [...remaining, ...prev.filter((m) => m._deleted), { id, _deleted: true, updatedAt: new Date().toISOString() }];
+    saveStaticMistakesList(mergedStore);
+    return;
+  }
+  const resp = await apiFetch(`/api/mistakes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (resp.bank) {
+    state.mistakes = resp.bank;
+    updateMistakeNavBadge();
+    loadGitStatus();
+  }
+}
+
+function renderMistakesView() {
+  const bank = state.mistakes || summarizeMistakeItems([]);
+  const today = bank.today || getLocalDateStr(0);
+  const items = bank.items || [];
+  const { dueToday, active, mastered } = bank.stats || { dueToday: 0, active: 0, mastered: 0 };
+
+  const statsRow = $('#mistakesStatsRow');
+  if (statsRow) {
+    statsRow.innerHTML = `
+      <div class="m-mini-stat ${dueToday > 0 ? 'highlight' : ''}">
+        <span class="m-mini-num">${dueToday}</span>
+        <span class="m-mini-lbl">今日待复习</span>
+      </div>
+      <div class="m-mini-stat">
+        <span class="m-mini-num">${active}</span>
+        <span class="m-mini-lbl">未掌握</span>
+      </div>
+      <div class="m-mini-stat is-sage">
+        <span class="m-mini-num">${mastered}</span>
+        <span class="m-mini-lbl">已掌握</span>
+      </div>
+    `;
+  }
+
+  if ($('#mCountDue')) $('#mCountDue').textContent = dueToday;
+  if ($('#mCountActive')) $('#mCountActive').textContent = active;
+  if ($('#mCountMastered')) $('#mCountMastered').textContent = mastered;
+
+  $$('#mistakesFilterTabs .m-filter-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mfilter === state.mistakeFilter);
+  });
+
+  const hintEl = $('#mistakesSyncHint');
+  if (hintEl) {
+    hintEl.innerHTML = IS_STATIC
+      ? '在线刷题与复习进度保存在当前浏览器；本地工作台同步至 Obsidian'
+      : '自动同步至 Obsidian：<code>notes/考公常识/错题本.md</code>';
+  }
+
+  let list = [];
+  if (state.mistakeFilter === 'due') {
+    list = items
+      .filter((it) => it.status !== 'mastered' && (!it.nextReviewDate || it.nextReviewDate <= today))
+      .sort((a, b) => (a.nextReviewDate || '').localeCompare(b.nextReviewDate || ''));
+  } else if (state.mistakeFilter === 'active') {
+    list = items
+      .filter((it) => it.status !== 'mastered')
+      .sort((a, b) => (a.nextReviewDate || '').localeCompare(b.nextReviewDate || ''));
+  } else {
+    list = items
+      .filter((it) => it.status === 'mastered')
+      .sort((a, b) => (b.lastReviewedAt || b.addedAt || '').localeCompare(a.lastReviewedAt || a.addedAt || ''));
+  }
+
+  // Keep recently-answered cards visible in current view until user refreshes/switches tab
+  const sessionIds = Object.keys(state.mistakeSession);
+  if (state.mistakeFilter === 'due' && sessionIds.length) {
+    for (const sid of sessionIds) {
+      if (!list.some((it) => it.id === sid)) {
+        const found = items.find((it) => it.id === sid);
+        if (found) list.push(found);
+      }
+    }
+  }
+
+  const container = $('#mistakesList');
+  if (!container) return;
+
+  if (!list.length) {
+    const latestKaogong = (state.overview?.articles || []).find((a) => a.domain === '考公常识');
+    let msg = '目前还没有考公错题。去刷一篇「考公常识」检验题，答错会自动收入这里。';
+    let extraBtn = latestKaogong
+      ? `<button type="button" class="primary-btn" id="btnGoLatestKaogong" style="margin-top:12px;">去刷考公常识题</button>`
+      : '';
+    if (state.mistakeFilter === 'due' && active > 0) {
+      msg = `今天的复习任务已全部清零！还有 ${active} 道未到期错题可提前巩固。`;
+      extraBtn = `<button type="button" class="secondary-btn" id="btnSwitchAllActive" style="margin-top:12px;">查看全部未掌握 (${active})</button>`;
+    } else if (state.mistakeFilter === 'mastered') {
+      msg = '还没有归档到「已掌握」的错题，坚持复习几轮就能把它们消灭！';
+      extraBtn = '';
+    }
+    container.innerHTML = `<div class="card empty-state"><div>${msg}</div>${extraBtn}</div>`;
+    $('#btnGoLatestKaogong')?.addEventListener('click', async () => {
+      if (latestKaogong) {
+        await loadArticle(latestKaogong.slug);
+        state.hideQuiz = false;
+        updateReaderLayoutClasses();
+        switchView('reader');
+      }
+    });
+    $('#btnSwitchAllActive')?.addEventListener('click', () => {
+      state.mistakeFilter = 'active';
+      renderMistakesView();
+    });
+    return;
+  }
+
+  container.innerHTML = list
+    .map((it) => {
+      const sess = state.mistakeSession[it.id] || null;
+      const revealed = Boolean(sess?.revealed);
+      const isDue = it.status !== 'mastered' && (!it.nextReviewDate || it.nextReviewDate <= today);
+      const stageDots = REVIEW_INTERVALS.map((d, idx) => {
+        const done = it.status === 'mastered' || idx < (it.stage || 0);
+        return `<span class="sr-dot ${done ? 'done' : ''}" title="第 ${idx + 1} 轮（+${d}天）"></span>`;
+      }).join('');
+
+      const scheduleBadge =
+        it.status === 'mastered'
+          ? `<span class="status-badge mastered">✓ 已掌握</span>`
+          : isDue
+          ? `<span class="status-badge review">今日待复习</span>`
+          : `<span class="status-badge pending">下次 ${escapeHtml(it.nextReviewDate)}</span>`;
+
+      const optionsHtml = (it.options || [])
+        .map((opt) => {
+          let cls = '';
+          if (revealed) {
+            if (opt.key.toUpperCase() === (it.correctOption || '').toUpperCase()) cls = 'correct';
+            else if (sess?.chosen === opt.key) cls = 'wrong';
+          }
+          return `<button type="button" class="quiz-option-btn mistake-opt-btn ${cls}" data-mid="${escapeHtml(it.id)}" data-mopt="${escapeHtml(opt.key)}" ${revealed ? 'disabled' : ''}>
+            <span class="opt-key">${escapeHtml(opt.key)}</span>
+            <span>${renderMarkdownWithMath(opt.text, false)}</span>
+          </button>`;
+        })
+        .join('');
+
+      const resultBannerHtml = revealed
+        ? `<div class="mistake-outcome ${sess.outcome === 'correct' ? 'is-pass' : 'is-miss'}">
+            ${escapeHtml(sess.message)}
+          </div>
+          <div class="quiz-explanation-box ${sess.outcome === 'correct' ? '' : 'is-miss'}">
+            <div class="quiz-exp-title">正确答案：${escapeHtml(it.correctOption || '见解析')}</div>
+            <div class="quiz-exp-content">${renderMarkdownWithMath(it.explanation || '', false)}</div>
+          </div>
+          <div class="mistake-note-row">
+            <input type="text" class="input-soft mistake-note-input" data-mnote="${escapeHtml(it.id)}"
+              value="${escapeHtml(it.note || '')}" placeholder="记一句自己的易错口诀（回车保存）…" />
+          </div>`
+        : '';
+
+      const footerActionsHtml = revealed
+        ? `<div class="mistake-card-actions">
+            <button type="button" class="pill-btn" data-mretry="${escapeHtml(it.id)}">↻ 隐藏答案再刷</button>
+            ${
+              it.status !== 'mastered'
+                ? `<button type="button" class="pill-btn accent" data-mmaster="${escapeHtml(it.id)}">✓ 直接标为已掌握</button>`
+                : `<button type="button" class="pill-btn" data-mreset="${escapeHtml(it.id)}">↺ 移回待复习</button>`
+            }
+            <button type="button" class="text-link-btn" data-mdel="${escapeHtml(it.id)}" style="margin-left:auto;">移出错题本</button>
+          </div>`
+        : `<div class="mistake-card-actions">
+            <button type="button" class="pill-btn" data-mreveal="${escapeHtml(it.id)}">没想起来 · 看解析</button>
+            ${
+              it.status === 'mastered'
+                ? `<button type="button" class="pill-btn" data-mreset="${escapeHtml(it.id)}">↺ 重新加入复习</button>`
+                : ''
+            }
+            <button type="button" class="text-link-btn" data-mdel="${escapeHtml(it.id)}" style="margin-left:auto;">移除</button>
+          </div>`;
+
+      return `
+        <div class="card mistake-card">
+          <div class="mistake-card-head">
+            <div class="mistake-head-left">
+              ${scheduleBadge}
+              ${it.tag ? `<span class="quiz-tag">${escapeHtml(it.tag)}</span>` : ''}
+            </div>
+            <div class="mistake-head-right">
+              <span class="sr-progress" title="遗忘曲线进度（1/3/7/15天）">${stageDots}</span>
+              <span class="mistake-stat-txt">错 ${it.wrongCount || 0} 次 · 刷 ${it.reviewCount || 0} 次</span>
+              <button type="button" class="text-link-btn" data-mopen="${escapeHtml(it.slug)}">看原文 ↗</button>
+            </div>
+          </div>
+
+          <div class="mistake-source-line">${escapeHtml(it.articleDate || '')} · ${escapeHtml(it.articleTitle || '')}</div>
+          <div class="quiz-prompt mistake-prompt">${renderMarkdownWithMath(it.prompt, false)}</div>
+          <div class="quiz-options">${optionsHtml}</div>
+          ${resultBannerHtml}
+          ${footerActionsHtml}
+        </div>
+      `;
+    })
+    .join('');
+
+  // Bind mistake review interactions
+  container.querySelectorAll('.mistake-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.mid;
+      const chosen = btn.dataset.mopt.toUpperCase();
+      const item = (state.mistakes?.items || []).find((m) => m.id === id);
+      if (!item) return;
+      const isRight = chosen === (item.correctOption || '').toUpperCase();
+      try {
+        const updated = await submitMistakeReview(id, {
+          result: isRight ? 'correct' : 'wrong',
+          chosenOption: chosen,
+        });
+        const msg = isRight
+          ? updated?.status === 'mastered'
+            ? '✓ 答对了！已完成 4 轮巩固，自动移入「已掌握」'
+            : `✓ 答对了！复习进度推进至第 ${updated?.stage || 1}/4 轮，下次复习：${updated?.nextReviewDate}`
+          : `✗ 误选 ${chosen}（正确答案 ${item.correctOption}），已重置进度，明天继续巩固`;
+        state.mistakeSession[id] = {
+          revealed: true,
+          chosen,
+          outcome: isRight ? 'correct' : 'wrong',
+          message: msg,
+        };
+        renderMistakesView();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-mreveal]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.mreveal;
+      const item = (state.mistakes?.items || []).find((m) => m.id === id);
+      if (!item) return;
+      try {
+        await submitMistakeReview(id, { result: 'wrong' });
+        state.mistakeSession[id] = {
+          revealed: true,
+          chosen: '',
+          outcome: 'wrong',
+          message: `已查看解析（正确答案 ${item.correctOption}），明天再次提醒巩固`,
+        };
+        renderMistakesView();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-mretry]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      delete state.mistakeSession[btn.dataset.mretry];
+      renderMistakesView();
+    });
+  });
+
+  container.querySelectorAll('[data-mmaster]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.mmaster;
+      await submitMistakeReview(id, { result: 'mastered' });
+      delete state.mistakeSession[id];
+      showToast('已标记为掌握');
+      renderMistakesView();
+    });
+  });
+
+  container.querySelectorAll('[data-mreset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.mreset;
+      await submitMistakeReview(id, { result: 'reset' });
+      delete state.mistakeSession[id];
+      showToast('已重新放回今日待复习');
+      renderMistakesView();
+    });
+  });
+
+  container.querySelectorAll('[data-mdel]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.mdel;
+      await removeMistakeItem(id);
+      delete state.mistakeSession[id];
+      showToast('已移出错题本');
+      renderMistakesView();
+    });
+  });
+
+  container.querySelectorAll('[data-mopen]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await loadArticle(btn.dataset.mopen);
+      switchView('reader');
+    });
+  });
+
+  container.querySelectorAll('.mistake-note-input').forEach((inp) => {
+    const saveNote = async () => {
+      const id = inp.dataset.mnote;
+      await submitMistakeReview(id, { note: inp.value });
+      showToast('易错口诀已保存');
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveNote();
+        inp.blur();
+      }
+    });
+    inp.addEventListener('change', saveNote);
+  });
+}
+
+// ---------------- VIEW 3: Unified Learning Archive ----------------
 
 function renderArchiveView() {
   const ov = state.overview;
@@ -1169,6 +1767,15 @@ function bindGlobalEvents() {
   });
 
   $('#readerScroll').addEventListener('scroll', updateScrollProgress, { passive: true });
+
+  // Mistake filter tabs
+  $$('#mistakesFilterTabs .m-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.mistakeFilter = btn.dataset.mfilter;
+      state.mistakeSession = {};
+      renderMistakesView();
+    });
+  });
 
   // Archive filters & clue form
   $('#logSearchInput').addEventListener('input', (e) => {

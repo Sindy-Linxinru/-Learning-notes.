@@ -29,6 +29,9 @@
 
     <nav class="main-nav" role="tablist" aria-label="主视图切换">
       <button class="nav-tab active" data-view="reader" role="tab" aria-selected="true">精读</button>
+      <button class="nav-tab" data-view="mistakes" role="tab" aria-selected="false">
+        错题<span class="nav-badge" id="navMistakeBadge" hidden>0</span>
+      </button>
       <button class="nav-tab" data-view="archive" role="tab" aria-selected="false">档案</button>
     </nav>
 
@@ -108,18 +111,43 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW 2: UNIFIED LEARNING ARCHIVE ==================== -->
+    <!-- ==================== VIEW 2: KAOGONG MISTAKE REVIEW ==================== -->
+    <section id="view-mistakes" class="view-section">
+      <div class="page-container mistakes-container">
+        <div class="card mistakes-hero">
+          <div class="mistakes-hero-top">
+            <div>
+              <h2 class="card-title">考公错题本 · 遗忘曲线复习</h2>
+              <p class="card-desc">仅收录「考公常识」错题；按 <strong>1 → 3 → 7 → 15 天</strong> 节奏提醒重刷，答错自动重置，连对 4 轮移入已掌握</p>
+            </div>
+            <div class="mistakes-mini-stats" id="mistakesStatsRow"></div>
+          </div>
+          <div class="mistakes-toolbar">
+            <div class="mistakes-filter-tabs" id="mistakesFilterTabs" role="tablist">
+              <button type="button" class="m-filter-btn active" data-mfilter="due">今日待复习 <span id="mCountDue">0</span></button>
+              <button type="button" class="m-filter-btn" data-mfilter="active">全部未掌握 <span id="mCountActive">0</span></button>
+              <button type="button" class="m-filter-btn" data-mfilter="mastered">已掌握 <span id="mCountMastered">0</span></button>
+            </div>
+            <span class="mistakes-sync-hint" id="mistakesSyncHint">同步至 Obsidian：<code>notes/考公常识/错题本.md</code></span>
+          </div>
+        </div>
+
+        <div id="mistakesList" class="mistakes-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: UNIFIED LEARNING ARCHIVE ==================== -->
     <section id="view-archive" class="view-section">
       <div class="page-container">
         <!-- Minimalist Inline Stats Bar -->
         <div class="stats-strip card" id="archiveStatsStrip"></div>
 
-        <!-- Core Two-Column: 5 Themes Calibration + Exploration Clues -->
+        <!-- Core Two-Column: 6 Themes Calibration + Exploration Clues -->
         <div class="archive-grid">
           <div class="card">
             <div class="card-header">
               <div>
-                <h2 class="card-title">五大主题与阅读难度</h2>
+                <h2 class="card-title">六大主题与阅读难度</h2>
                 <p class="card-desc">点选 L1–L4 即刻生效并写入 <code>profile.md</code></p>
               </div>
             </div>
