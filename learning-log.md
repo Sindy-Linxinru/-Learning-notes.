@@ -6,3 +6,4 @@
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
 | 2026-12-23 | 系统与认知科学 | 布雷斯悖论（Braess's Paradox）、纳什均衡、拥堵负外部性、无政府代价（Price of Anarchy） | L2 | 认知拓展起点（Day 1） | 2/3 基本掌握（跳过计算题；机制纠错到位，待巩固负外部性前提） | [2026-12-23-braess-paradox.md](articles/2026-12-23-braess-paradox.md) |
 | 2026-12-23 | 考公常识 | 行政处罚、行政强制措施、行政强制执行（《行政处罚法》第九条、《行政强制法》第九条/第十二条） | L2 | 考公模块：法律常识高频易错点 | 待作答 | [2026-12-23-kaogong-admin-penalty-vs-coercion.md](articles/2026-12-23-kaogong-admin-penalty-vs-coercion.md) |
+| 2026-12-24 | 产品与决策 | 古德哈特定律（Goodhart's Law）、多任务委托代理困境（Holmström & Milgrom）、代理指标异化与护栏机制 | L2 | 承接「布雷斯悖论」：个体理性在错误激励下的负外部性反噬 | 待作答 | [2026-12-24-goodharts-law-and-multitask-incentives.md](articles/2026-12-24-goodharts-law-and-multitask-incentives.md) |
