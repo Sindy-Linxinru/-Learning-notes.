@@ -485,6 +485,158 @@ async function cloudPushMistakes() {
   return merged.length;
 }
 
+function patchLearningLogMarkdown(raw, { slug, statusText }) {
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const lines = raw.split(/\r?\n/);
+  let updated = false;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed.startsWith('|') || !trimmed.endsWith('|') || trimmed.includes('---')) continue;
+    const cells = trimmed.slice(1, -1).split('|');
+    if (cells.length < 7) continue;
+    if (slug && cells[6].includes(slug)) {
+      cells[5] = ` ${statusText.replace(/\|/g, '｜').trim()} `;
+      lines[i] = '|' + cells.join('|') + '|';
+      updated = true;
+      break;
+    }
+  }
+  return { updated, content: lines.join(eol) };
+}
+
+function patchProfileMarkdown(raw, { domainName, newDomainLevel, appendBullet }) {
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  let nextRaw = raw;
+  let changed = false;
+
+  if (domainName && newDomainLevel && /^L[1-4]$/i.test(newDomainLevel)) {
+    const lines = nextRaw.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed.startsWith('|') || !trimmed.endsWith('|') || trimmed.includes('---')) continue;
+      const cells = trimmed.slice(1, -1).split('|');
+      if (cells.length >= 4 && cells[0].trim() === domainName.trim()) {
+        cells[1] = ` ${newDomainLevel.trim().toUpperCase()} `;
+        lines[i] = '|' + cells.join('|') + '|';
+        changed = true;
+        break;
+      }
+    }
+    nextRaw = lines.join(eol);
+  }
+
+  if (appendBullet) {
+    const headingRegex = /^##\s*5\.\s*[^\r\n]+$/m;
+    const match = nextRaw.match(headingRegex);
+    if (match) {
+      const headingEnd = match.index + match[0].length;
+      const before = nextRaw.slice(0, headingEnd);
+      const after = nextRaw.slice(headingEnd);
+      const existing = after
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('- '))
+        .map((l) => l.slice(2).trim())
+        .filter((b) => !/^\*（尚无答题记录/.test(b) && !/^\*\(尚无/.test(b));
+      existing.push(appendBullet);
+      nextRaw = `${before}${eol}${existing.map((b) => `- ${b}`).join(eol)}${eol}`;
+      changed = true;
+    }
+  }
+
+  return { changed, content: nextRaw };
+}
+
+async function cloudSyncMastery(article, { statusText, summaryNote, difficultyFeedback, newDomainLevel }) {
+  const cfg = readCloudConfig();
+  if (!cfg.token) throw new Error('请先点右上角 ☁ 配置 GitHub Token');
+  const shortTitle = (article.title || '').split('——')[0].trim();
+  const stamp = `${getLocalDateStr(0)} ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)}`;
+
+  const remoteLog = await ghGetFile(cfg, 'learning-log.md');
+  if (remoteLog) {
+    const patched = patchLearningLogMarkdown(remoteLog.text, { slug: article.slug, statusText });
+    if (patched.updated) {
+      await ghPutFile(cfg, 'learning-log.md', patched.content, `sync(mobile): 更新《${shortTitle}》掌握度 (${stamp})`, remoteLog.sha);
+    }
+  }
+
+  let bullet = '';
+  if (summaryNote || difficultyFeedback) {
+    const parts = [];
+    if (difficultyFeedback) parts.push(`体感难度：${difficultyFeedback}`);
+    if (summaryNote) parts.push(summaryNote.trim());
+    bullet = `【答题反馈】${article.date || getLocalDateStr(0)} | [${article.domain}]《${shortTitle}》掌握度：${statusText}；${parts.join('；')}`;
+  }
+
+  if (newDomainLevel || bullet) {
+    const remoteProfile = await ghGetFile(cfg, 'profile.md');
+    if (remoteProfile) {
+      const patched = patchProfileMarkdown(remoteProfile.text, {
+        domainName: article.domain,
+        newDomainLevel,
+        appendBullet: bullet,
+      });
+      if (patched.changed) {
+        await ghPutFile(cfg, 'profile.md', patched.content, `sync(mobile): 更新《${shortTitle}》学习反馈 (${stamp})`, remoteProfile.sha);
+      }
+    }
+  }
+
+  // Reflect immediately in local UI & cache
+  article.status = statusText;
+  article.userState.masteryStatus = statusText;
+  article.userState.reflection = summaryNote || article.userState.reflection || '';
+  article.userState.difficultyFeedback = difficultyFeedback || article.userState.difficultyFeedback || '';
+  const ovArt = (state.overview?.articles || []).find((a) => a.slug === article.slug);
+  if (ovArt) ovArt.status = statusText;
+  const ovLog = (state.overview?.logs || []).find((l) => l.slug === article.slug);
+  if (ovLog) ovLog.status = statusText;
+  if (newDomainLevel) {
+    const dom = (state.overview?.profile?.domains || []).find((d) => d.name === article.domain);
+    if (dom) dom.level = newDomainLevel;
+  }
+  if (bullet && state.overview?.profile?.clues) {
+    state.overview.profile.clues.push({
+      raw: bullet,
+      type: '答题反馈',
+      date: article.date || getLocalDateStr(0),
+      domain: article.domain,
+      text: `《${shortTitle}》掌握度：${statusText}`,
+    });
+  }
+  const st = readLocalStaticState();
+  st.articles[article.slug] = { ...(st.articles[article.slug] || {}), masteryStatus: statusText, graded: true };
+  writeLocalStaticState(st);
+
+  cfg.lastSyncedAt = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  writeCloudConfig(cfg);
+  renderArticleContent(article);
+  renderArticleSidebar();
+  renderQuizWorkbench(article);
+  renderArchiveView();
+}
+
+async function cloudAddProfileClue({ domain, text }) {
+  const cfg = readCloudConfig();
+  if (!cfg.token) throw new Error('请先点右上角 ☁ 配置 GitHub Token');
+  const today = getLocalDateStr(0);
+  const domainPart = domain ? `[${domain}] ` : '';
+  const bullet = `【待探索线索】${today} | ${domainPart}${text.trim()}`;
+  const remoteProfile = await ghGetFile(cfg, 'profile.md');
+  if (!remoteProfile) throw new Error('未找到远程 profile.md');
+  const patched = patchProfileMarkdown(remoteProfile.text, { appendBullet: bullet });
+  if (patched.changed) {
+    await ghPutFile(cfg, 'profile.md', patched.content, `sync(mobile): 新增待探索线索 (${today})`, remoteProfile.sha);
+  }
+  if (state.overview?.profile?.clues) {
+    state.overview.profile.clues.push({ raw: bullet, type: '待探索线索', date: today, domain, text: text.trim() });
+  }
+  cfg.lastSyncedAt = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  writeCloudConfig(cfg);
+  renderArchiveView();
+}
+
 function updateMistakeNavBadge() {
   const badge = $('#navMistakeBadge');
   if (!badge) return;
@@ -1224,14 +1376,19 @@ function renderQuizWorkbench(article) {
 
   const savedDiff = article.userState?.difficultyFeedback || '';
   const diffPills = ['偏简单', '刚好适合', '偏难'];
+  const canSyncMastery = !IS_STATIC || Boolean(readCloudConfig().token);
+  const quickBtnLabel = IS_STATIC
+    ? `☁ 一键同步掌握度给次日 AI（${shortStatusLabel(effectiveStatus)}）`
+    : `✓ 一键写入台账（${shortStatusLabel(effectiveStatus)}）`;
+  const fullSyncBtnLabel = IS_STATIC ? '☁ 同步掌握度与反馈到云端' : '保存并写回台账与画像';
 
-  const localSyncHtml = IS_STATIC
+  const localSyncHtml = !canSyncMastery
     ? ''
     : `
       ${
         isGraded
           ? `<button type="button" class="secondary-btn" id="btnQuickWriteLog" style="width:100%;">
-              ✓ 一键写入台账（${escapeHtml(shortStatusLabel(effectiveStatus))}）
+              ${escapeHtml(quickBtnLabel)}
             </button>`
           : ''
       }
@@ -1267,7 +1424,7 @@ function renderQuizWorkbench(article) {
             <label>复盘备注（可选）</label>
             <textarea id="masterySummaryInput" class="textarea-soft" rows="2" placeholder="记一句收获或想延伸的问题…">${escapeHtml(article.userState?.reflection || '')}</textarea>
           </div>
-          <button type="button" class="primary-btn" id="btnSyncMastery" style="width:100%;">保存并写回台账与画像</button>
+          <button type="button" class="primary-btn" id="btnSyncMastery" style="width:100%;">${escapeHtml(fullSyncBtnLabel)}</button>
         </div>
       </details>
     `;
@@ -1392,21 +1549,34 @@ function renderQuizWorkbench(article) {
   const doSyncMastery = async (statusOverride) => {
     const statusText = (statusOverride || $('#masteryStatusInput')?.value || '').trim();
     if (!statusText) return showToast('请先填写掌握度状态', 'error');
+    const payload = {
+      statusText,
+      summaryNote: $('#masterySummaryInput')?.value.trim() || '',
+      difficultyFeedback: selectedDiff,
+      newDomainLevel: $('#syncDomainLevel')?.value || '',
+      syncToProfile: true,
+    };
+    const quickBtn = $('#btnQuickWriteLog');
+    const syncBtn = $('#btnSyncMastery');
+    if (quickBtn) quickBtn.disabled = true;
+    if (syncBtn) syncBtn.disabled = true;
     try {
-      await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/mastery`, {
-        method: 'POST',
-        body: JSON.stringify({
-          statusText,
-          summaryNote: $('#masterySummaryInput')?.value.trim() || '',
-          difficultyFeedback: selectedDiff,
-          newDomainLevel: $('#syncDomainLevel')?.value || '',
-          syncToProfile: true,
-        }),
-      });
-      showToast('已写入台账与画像');
-      await loadOverview(true);
+      if (IS_STATIC) {
+        await cloudSyncMastery(article, payload);
+        showToast('☁ 已同步到云端台账，次日 AI 推送将自动参考');
+      } else {
+        await apiFetch(`/api/articles/${encodeURIComponent(article.slug)}/mastery`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showToast('已写入台账与画像');
+        await loadOverview(true);
+      }
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      if (quickBtn) quickBtn.disabled = false;
+      if (syncBtn) syncBtn.disabled = false;
     }
   };
 
@@ -2084,17 +2254,31 @@ function renderArchiveView() {
 
   // 3. Clues Quick List
   const clueDomSel = $('#clueDomain');
-  const prevClueDom = clueDomSel.value;
-  clueDomSel.innerHTML =
-    `<option value="">不限主题</option>` +
-    profile.domains.map((d) => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join('');
-  clueDomSel.value = prevClueDom;
+  const prevClueDom = clueDomSel ? clueDomSel.value : '';
+  if (clueDomSel) {
+    clueDomSel.innerHTML =
+      `<option value="">不限主题</option>` +
+      profile.domains.map((d) => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join('');
+    clueDomSel.value = prevClueDom;
+  }
 
-  if (IS_STATIC) {
-    const form = $('#addClueForm');
-    if (form && !form.dataset.staticDone) {
-      form.dataset.staticDone = '1';
-      form.innerHTML = `<div class="static-mode-notice">当前为公网只读版；如需添加待探索线索或调整难度，请在本地工作台操作。</div>`;
+  const clueForm = $('#addClueForm');
+  if (IS_STATIC && clueForm) {
+    const hasCloudToken = Boolean(readCloudConfig().token);
+    const inputRow = clueForm.querySelector('.clue-input-row');
+    let notice = clueForm.querySelector('.static-mode-notice');
+    if (hasCloudToken) {
+      if (inputRow) inputRow.hidden = false;
+      if (notice) notice.hidden = true;
+    } else {
+      if (inputRow) inputRow.hidden = true;
+      if (!notice) {
+        notice = document.createElement('div');
+        notice.className = 'static-mode-notice';
+        notice.textContent = '配置右上角 ☁ 云同步密钥后，在手机上也能直接写下待探索线索给次日 AI。';
+        clueForm.appendChild(notice);
+      }
+      notice.hidden = false;
     }
   }
 
@@ -2287,18 +2471,21 @@ function bindGlobalEvents() {
     e.preventDefault();
     const text = $('#clueText')?.value.trim();
     if (!text) return showToast('请先写下想探索的内容', 'error');
+    const domain = $('#clueDomain')?.value || '';
     try {
-      await apiFetch('/api/profile/clues', {
-        method: 'POST',
-        body: JSON.stringify({
-          type: '待探索线索',
-          domain: $('#clueDomain').value,
-          text,
-        }),
-      });
-      $('#clueText').value = '';
-      showToast('已写入 profile.md');
-      await loadOverview(true);
+      if (IS_STATIC) {
+        await cloudAddProfileClue({ domain, text });
+        $('#clueText').value = '';
+        showToast('☁ 已同步线索到 profile.md，次日 AI 优先参考');
+      } else {
+        await apiFetch('/api/profile/clues', {
+          method: 'POST',
+          body: JSON.stringify({ type: '待探索线索', domain, text }),
+        });
+        $('#clueText').value = '';
+        showToast('已写入 profile.md');
+        await loadOverview(true);
+      }
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -2353,6 +2540,8 @@ function bindGlobalEvents() {
       const prev = readCloudConfig();
       writeCloudConfig({ ...prev, repoFull, token, autoSync });
       showToast(token ? '已保存本机同步密钥' : '已更新仓库配置');
+      if (state.currentArticle) renderQuizWorkbench(state.currentArticle);
+      renderArchiveView();
       if (token && autoSync) {
         state._cloudInitialPulled = false;
         runSilentCloudPullOnStartup();
@@ -2367,6 +2556,8 @@ function bindGlobalEvents() {
     const prev = readCloudConfig();
     writeCloudConfig({ ...prev, token: '' });
     $('#cloudTokenInput').value = '';
+    if (state.currentArticle) renderQuizWorkbench(state.currentArticle);
+    renderArchiveView();
     showToast('已清除本机密钥');
   });
 

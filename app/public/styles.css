@@ -1843,6 +1843,9 @@ body:not(.static-mode) .static-only {
   gap: 7px;
   align-items: center;
 }
+.clue-input-row[hidden] {
+  display: none;
+}
 
 .clue-dom-select {
   width: 132px;

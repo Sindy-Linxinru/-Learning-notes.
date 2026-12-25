@@ -21,7 +21,33 @@ async function runGit(args) {
 }
 
 async function main() {
-  const customMsg = process.argv.slice(2).join(' ').trim();
+  const args = process.argv.slice(2);
+  const pullOnly = args.includes('--pull-only');
+  const customMsg = args.filter((a) => a !== '--pull-only').join(' ').trim();
+
+  let remote = '';
+  try {
+    remote = (await runGit(['remote', 'get-url', 'origin'])).stdout;
+  } catch {}
+
+  if (pullOnly) {
+    if (!remote) {
+      console.log('[Git] 尚未绑定 origin 远程仓库，已跳过拉取。');
+      return;
+    }
+    const branch = (await runGit(['rev-parse', '--abbrev-ref', 'HEAD'])).stdout || 'main';
+    try {
+      await runGit(['pull', '--rebase', '--autostash', 'origin', branch]);
+      console.log(`[Git] 已拉取 origin/${branch} 最新学习记录与错题本。`);
+    } catch (pullErr) {
+      try {
+        await runGit(['rebase', '--abort']);
+      } catch {}
+      console.warn(`[Git 警告] 拉取远程更新失败，将继续使用本地文件：${pullErr.stderr || pullErr.message}`);
+    }
+    return;
+  }
+
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
@@ -35,11 +61,6 @@ async function main() {
   } else {
     console.log('[Git] 工作区干净，无需新增提交。');
   }
-
-  let remote = '';
-  try {
-    remote = (await runGit(['remote', 'get-url', 'origin'])).stdout;
-  } catch {}
 
   if (!remote) {
     console.log('[Git] 尚未绑定 origin 远程仓库，已跳过 push。');
