@@ -550,6 +550,20 @@ function slugifyHeading(text) {
     .replace(/^-+|-+$/g, '') || 'section';
 }
 
+function parseCorrectOptions(expText = '') {
+  const lineMatch = expText.match(
+    /(?:\*\*参考答案\*\*|参考答案|\*\*正确答案\*\*|正确答案|\*\*参考结论\*\*)[：:]\s*([^\r\n]+)/i
+  );
+  if (!lineMatch) return [];
+  const head = lineMatch[1]
+    .replace(/\*\*/g, '')
+    .replace(/^(?:选|选择|应选|答案为?)\s*/, '')
+    .split(/[（(。；;—–-]/)[0]
+    .trim();
+  if (!/^[A-F](?:[\s、,，/+&和与]*[A-F])*$/i.test(head)) return [];
+  return [...new Set(head.toUpperCase().match(/[A-F]/g) || [])].sort();
+}
+
 function parseArticleMarkdown(filename, raw) {
   const slug = filename.replace(/\.md$/i, '');
   const lines = raw.split(/\r?\n/);
@@ -661,13 +675,10 @@ function parseArticleMarkdown(filename, raw) {
       const flushAns = () => {
         if (curAnsIdx === null) return;
         const expText = curAnsLines.join('\n').trim();
-        const optMatch =
-          expText.match(/\*\*参考答案\*\*[：:]\s*\**([A-D])\b/i) ||
-          expText.match(/参考答案[：:]\s*\**([A-D])\b/i) ||
-          expText.match(/\*\*正确答案\*\*[：:]\s*\**([A-D])\b/i) ||
-          expText.match(/\*\*参考结论\*\*[：:]\s*(?:选|选择)?\s*\**([A-D])\b/i);
+        const correctOptions = parseCorrectOptions(expText);
         answerMap.set(curAnsIdx, {
-          correctOption: optMatch ? optMatch[1].toUpperCase() : null,
+          correctOption: correctOptions.length ? correctOptions.join('') : null,
+          correctOptions,
           explanation: expText,
         });
       };
@@ -708,13 +719,16 @@ function parseArticleMarkdown(filename, raw) {
           promptRest = tagMatch[2].trim();
         }
         const idx = Number(qMatch[1]);
-        const ansInfo = answerMap.get(idx) || { correctOption: null, explanation: '' };
+        const ansInfo = answerMap.get(idx) || { correctOption: null, correctOptions: [], explanation: '' };
+        const isMultiHint = /多选|不定项|多项/.test(`${tag} ${promptRest}`);
         currentQ = {
           index: idx,
           tag,
           prompt: promptRest,
           options: [],
           correctOption: ansInfo.correctOption,
+          correctOptions: ansInfo.correctOptions || (ansInfo.correctOption ? [ansInfo.correctOption] : []),
+          isMultiple: (ansInfo.correctOptions?.length || 0) > 1 || isMultiHint,
           explanation: ansInfo.explanation,
           raw: line,
         };

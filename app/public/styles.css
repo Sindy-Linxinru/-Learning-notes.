@@ -1118,6 +1118,22 @@ code {
   color: var(--ink-secondary);
 }
 
+.quiz-type-badge {
+  font-size: 10.6px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-tint);
+  color: var(--ink-secondary);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.quiz-type-badge.multi {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+  border-color: rgba(59, 88, 125, 0.25);
+}
+
 .quiz-grade-pill {
   font-size: 11.2px;
   font-weight: 700;
@@ -1215,6 +1231,23 @@ code {
   flex-shrink: 0;
   margin-top: 1px;
 }
+.quiz-option-btn.is-multi .opt-key {
+  border-radius: 5px;
+}
+.opt-text {
+  flex: 1;
+  min-width: 0;
+}
+.opt-missed-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--sage);
+  background: var(--surface-elevated);
+  border: 1px dashed var(--sage);
+  padding: 1px 6px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
 .quiz-option-btn.selected .opt-key {
   background: var(--accent);
   border-color: var(--accent);
@@ -1223,6 +1256,9 @@ code {
 .quiz-option-btn.correct {
   border-color: var(--sage);
   background: var(--sage-soft);
+}
+.quiz-option-btn.correct.missed {
+  border-style: dashed;
 }
 .quiz-option-btn.correct .opt-key {
   background: var(--sage);

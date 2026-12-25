@@ -1219,6 +1219,28 @@ function updateReaderLayoutClasses() {
 
 // ---------------- VIEW 1: Focused Split Quiz Workbench ----------------
 
+function normalizeChoiceKeys(val) {
+  if (Array.isArray(val)) {
+    return [...new Set(val.map((v) => String(v || '').trim().toUpperCase()).filter((v) => /^[A-F]$/.test(v)))].sort();
+  }
+  const letters = String(val || '').toUpperCase().match(/[A-F]/g) || [];
+  return [...new Set(letters)].sort();
+}
+
+function getQuestionCorrectKeys(q) {
+  if (Array.isArray(q?.correctOptions) && q.correctOptions.length) {
+    return normalizeChoiceKeys(q.correctOptions);
+  }
+  return normalizeChoiceKeys(q?.correctOption || '');
+}
+
+function isQuestionMultiple(q) {
+  const keys = getQuestionCorrectKeys(q);
+  if (keys.length > 1) return true;
+  if (q?.isMultiple) return true;
+  return /多选|不定项|多项/.test(`${q?.tag || ''} ${q?.prompt || ''}`);
+}
+
 function computeQuizScoreSummary(article) {
   const questions = article.quiz?.questions || [];
   const choices = article.userState?.choices || {};
@@ -1229,9 +1251,11 @@ function computeQuizScoreSummary(article) {
 
   for (const q of questions) {
     const qKey = String(q.index);
-    if (q.correctOption) {
+    const correctKeys = getQuestionCorrectKeys(q);
+    if (correctKeys.length > 0) {
       evaluated++;
-      if (choices[qKey]?.toUpperCase() === q.correctOption.toUpperCase()) passed++;
+      const selectedKeys = normalizeChoiceKeys(choices[qKey]);
+      if (selectedKeys.join('') === correctKeys.join('')) passed++;
     } else if (selfChecks[qKey] === 'pass' || selfChecks[qKey] === 'miss') {
       evaluated++;
       if (selfChecks[qKey] === 'pass') passed++;
@@ -1270,19 +1294,27 @@ function renderQuizWorkbench(article) {
   const questionsHtml = quiz.questions
     .map((q) => {
       const qKey = String(q.index);
-      const savedChoice = choices[qKey] || '';
+      const selectedKeys = normalizeChoiceKeys(choices[qKey]);
+      const correctKeys = getQuestionCorrectKeys(q);
+      const isMulti = isQuestionMultiple(q);
       const savedAns = answers[qKey] || '';
       const selfMark = selfChecks[qKey] || '';
+      const hasObjectiveAns = correctKeys.length > 0;
+      const correctDisplay = correctKeys.join('、');
 
       let gradeBadgeHtml = '';
       let isMiss = false;
       if (isGraded) {
-        if (q.correctOption) {
-          if (savedChoice.toUpperCase() === q.correctOption.toUpperCase()) {
+        if (hasObjectiveAns) {
+          if (selectedKeys.join('') === correctKeys.join('')) {
             gradeBadgeHtml = `<span class="quiz-grade-pill pass">✓ 正确</span>`;
           } else {
             isMiss = true;
-            gradeBadgeHtml = `<span class="quiz-grade-pill miss">✗ 答案 ${escapeHtml(q.correctOption)}</span>`;
+            const isPartial =
+              isMulti &&
+              selectedKeys.length > 0 &&
+              selectedKeys.every((k) => correctKeys.includes(k));
+            gradeBadgeHtml = `<span class="quiz-grade-pill miss">${isPartial ? '✗ 漏选' : '✗'} 答案 ${escapeHtml(correctDisplay)}</span>`;
           }
         } else if (selfMark === 'pass') {
           gradeBadgeHtml = `<span class="quiz-grade-pill pass">✓ 答中</span>`;
@@ -1294,19 +1326,33 @@ function renderQuizWorkbench(article) {
         }
       }
 
+      const typeBadgeHtml = q.options?.length
+        ? isMulti
+          ? `<span class="quiz-type-badge multi">多选</span>`
+          : `<span class="quiz-type-badge">单选</span>`
+        : '';
+
       const optionsHtml = q.options?.length
-        ? `<div class="quiz-options">
+        ? `<div class="quiz-options ${isMulti ? 'is-multi' : ''}">
             ${q.options
               .map((opt) => {
-                const isSel = savedChoice === opt.key;
+                const keyUpper = opt.key.toUpperCase();
+                const isSel = selectedKeys.includes(keyUpper);
+                const isCorrectOpt = correctKeys.includes(keyUpper);
                 let cls = isSel ? 'selected' : '';
-                if (isGraded && q.correctOption) {
-                  if (opt.key.toUpperCase() === q.correctOption.toUpperCase()) cls += ' correct';
-                  else if (isSel) cls += ' wrong';
+                let missedTag = '';
+                if (isGraded && hasObjectiveAns) {
+                  if (isCorrectOpt) {
+                    cls += isSel ? ' correct' : ' correct missed';
+                    if (isMulti && !isSel) missedTag = `<span class="opt-missed-tag">漏选</span>`;
+                  } else if (isSel) {
+                    cls += ' wrong';
+                  }
                 }
-                return `<button type="button" class="quiz-option-btn ${cls.trim()}" data-q="${qKey}" data-opt="${escapeHtml(opt.key)}">
-                  <span class="opt-key">${escapeHtml(opt.key)}</span>
-                  <span>${renderMarkdownWithMath(opt.text, false)}</span>
+                return `<button type="button" class="quiz-option-btn ${isMulti ? 'is-multi' : ''} ${cls.trim()}" data-q="${qKey}" data-opt="${escapeHtml(keyUpper)}" data-multi="${isMulti ? '1' : '0'}">
+                  <span class="opt-key">${escapeHtml(keyUpper)}</span>
+                  <span class="opt-text">${renderMarkdownWithMath(opt.text, false)}</span>
+                  ${missedTag}
                 </button>`;
               })
               .join('')}
@@ -1314,12 +1360,12 @@ function renderQuizWorkbench(article) {
         : '';
 
       const explanationHtml =
-        isGraded && (q.explanation || q.correctOption)
+        isGraded && (q.explanation || hasObjectiveAns)
           ? `<div class="quiz-explanation-box ${isMiss ? 'is-miss' : ''}">
-              <div class="quiz-exp-title">参考解析</div>
-              <div class="quiz-exp-content">${renderMarkdownWithMath(q.explanation || `**参考答案**：${q.correctOption}`, false)}</div>
+              <div class="quiz-exp-title">参考解析${hasObjectiveAns ? `（答案：${escapeHtml(correctDisplay)}）` : ''}</div>
+              <div class="quiz-exp-content">${renderMarkdownWithMath(q.explanation || `**参考答案**：${correctDisplay}`, false)}</div>
               ${
-                !q.correctOption
+                !hasObjectiveAns
                   ? `<div class="self-check-bar">
                       <span class="self-check-label">自检：</span>
                       <div class="self-check-btns">
@@ -1347,6 +1393,7 @@ function renderQuizWorkbench(article) {
         <div class="quiz-card">
           <div class="quiz-card-head">
             <span class="quiz-num">${q.index}</span>
+            ${typeBadgeHtml}
             ${q.tag ? `<span class="quiz-tag">${escapeHtml(q.tag)}</span>` : ''}
             <span class="quiz-head-right">
               ${gradeBadgeHtml}
@@ -1355,8 +1402,8 @@ function renderQuizWorkbench(article) {
           </div>
           <div class="quiz-prompt">${renderMarkdownWithMath(q.prompt, false)}</div>
           ${optionsHtml}
-          <textarea class="textarea-soft quiz-answer-input" data-q="${qKey}" rows="2"
-            placeholder="${q.options?.length ? '可选：写一句判断理由…' : '写下你的结论或思路…'}">${escapeHtml(savedAns)}</textarea>
+          <textarea class="textarea-soft quiz-answer-input" data-q="${qKey}" rows="${q.options?.length ? 1 : 2}"
+            placeholder="${q.options?.length ? '可选：记一句判断思路…' : '写下你的结论或思路…'}">${escapeHtml(savedAns)}</textarea>
           ${explanationHtml}
         </div>
       `;
@@ -1450,17 +1497,36 @@ function renderQuizWorkbench(article) {
     </div>
   `;
 
-  // Bind options
+  // Bind options (supports both single-select and multi-select toggle)
   wrap.querySelectorAll('.quiz-option-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const qKey = btn.dataset.q;
+      const optKey = btn.dataset.opt.toUpperCase();
+      const isMulti = btn.dataset.multi === '1';
       if (!article.userState.choices) article.userState.choices = {};
-      article.userState.choices[qKey] = btn.dataset.opt;
-      if (article.userState.graded) renderQuizWorkbench(article);
-      else {
-        wrap.querySelectorAll(`.quiz-option-btn[data-q="${qKey}"]`).forEach((b) => {
-          b.classList.toggle('selected', b.dataset.opt === btn.dataset.opt);
-        });
+
+      if (isMulti) {
+        const cur = new Set(normalizeChoiceKeys(article.userState.choices[qKey]));
+        if (cur.has(optKey)) cur.delete(optKey);
+        else cur.add(optKey);
+        const nextArr = [...cur].sort();
+        article.userState.choices[qKey] = nextArr.join('');
+        if (article.userState.graded) {
+          renderQuizWorkbench(article);
+        } else {
+          wrap.querySelectorAll(`.quiz-option-btn[data-q="${qKey}"]`).forEach((b) => {
+            b.classList.toggle('selected', cur.has(b.dataset.opt.toUpperCase()));
+          });
+        }
+      } else {
+        article.userState.choices[qKey] = optKey;
+        if (article.userState.graded) {
+          renderQuizWorkbench(article);
+        } else {
+          wrap.querySelectorAll(`.quiz-option-btn[data-q="${qKey}"]`).forEach((b) => {
+            b.classList.toggle('selected', b.dataset.opt.toUpperCase() === optKey);
+          });
+        }
       }
       scheduleSaveQuizDraft();
     });
@@ -1476,14 +1542,15 @@ function renderQuizWorkbench(article) {
       if (article.domain === '考公常识') {
         const wrongItems = (article.quiz?.questions || [])
           .filter((q) => {
-            if (!q.correctOption) return false;
-            const picked = (article.userState?.choices?.[String(q.index)] || '').toUpperCase();
-            return picked !== q.correctOption.toUpperCase();
+            const correctKeys = getQuestionCorrectKeys(q);
+            if (!correctKeys.length) return false;
+            const pickedKeys = normalizeChoiceKeys(article.userState?.choices?.[String(q.index)]);
+            return pickedKeys.join('') !== correctKeys.join('');
           })
           .map((q) => ({
             slug: article.slug,
             qIndex: q.index,
-            userChoice: (article.userState?.choices?.[String(q.index)] || '').toUpperCase(),
+            userChoice: normalizeChoiceKeys(article.userState?.choices?.[String(q.index)]).join(''),
             isWrong: true,
           }));
         if (wrongItems.length > 0) {
