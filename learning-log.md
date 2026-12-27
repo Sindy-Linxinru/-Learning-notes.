@@ -13,3 +13,4 @@
 | 2026-12-26 | AI 与技术 | 注意力预算（Attention Budget）、中间迷失（Lost in the Middle）、高相似语义干扰项、上下文腐烂（Context Rot）与上下文工程（Context Engineering） | L2 | 回连「布雷斯悖论（共享资源拥堵负外部性）」与「古德哈特定律（NIAH 代理指标失真）」 | 待作答 | [2026-12-26-context-rot-and-attention-budget.md](articles/2026-12-26-context-rot-and-attention-budget.md) |
 | 2026-12-26 | 考公常识 | 二十四节气（阳历属性与太阳黄经、近日点小寒/远日点小暑、四维气象物候分类、《淮南子》与《太初历》、清明双身份） | L2 | 考公模块：文史、科技与地理常识 | 待作答 | [2026-12-26-kaogong-24-solar-terms.md](articles/2026-12-26-kaogong-24-solar-terms.md) |
 | 2026-12-27 | 跨学科通识 | 弱连接的力量（Granovetter）、三元闭包、结构洞（Burt）、适度弱连接倒 U 型曲线与搜索—转移困境（Hansen） | L2 | 回连「布雷斯悖论（网络拓扑）」与「上下文腐烂（高相似冗余信号）」 | 待作答 | [2026-12-27-weak-ties-structural-holes-and-search-transfer.md](articles/2026-12-27-weak-ties-structural-holes-and-search-transfer.md) |
+| 2026-12-27 | 考公常识 | 行测高频「反向陷阱」成语辨析（差强人意、不刊之论、文不加点、首当其冲、万人空巷、炙手可热；古今异义与褒贬色彩） | L2 | 考公模块：言语与逻辑高频辨析 | 待作答 | [2026-12-27-kaogong-misused-idioms.md](articles/2026-12-27-kaogong-misused-idioms.md) |
