@@ -15,3 +15,4 @@
 | 2026-12-27 | 跨学科通识 | 弱连接的力量（Granovetter）、三元闭包、结构洞（Burt）、适度弱连接倒 U 型曲线与搜索—转移困境（Hansen） | L2 | 回连「布雷斯悖论（网络拓扑）」与「上下文腐烂（高相似冗余信号）」 | 待作答 | [2026-12-27-weak-ties-structural-holes-and-search-transfer.md](articles/2026-12-27-weak-ties-structural-holes-and-search-transfer.md) |
 | 2026-12-27 | 考公常识 | 行测高频「反向陷阱」成语辨析（差强人意、不刊之论、文不加点、首当其冲、万人空巷、炙手可热；古今异义与褒贬色彩） | L2 | 考公模块：言语与逻辑高频辨析 | 待作答 | [2026-12-27-kaogong-misused-idioms.md](articles/2026-12-27-kaogong-misused-idioms.md) |
 | 2026-12-28 | 系统与认知科学 | 公地悲剧（Hardin）、公共池塘资源（CPR）、负外部性内部化与奥斯特罗姆自主治理八项原则（Ostrom） | L2 | 回连「布雷斯悖论（负外部性与成本内部化）」与「古德哈特定律（局部指标反噬全局）」 | 待作答 | [2026-12-28-tragedy-of-the-commons-and-ostrom-governance.md](articles/2026-12-28-tragedy-of-the-commons-and-ostrom-governance.md) |
+| 2026-12-28 | 考公常识 | 新《行政复议法》核心考点（政府统一管辖与垂直机关例外、四大复议前置情形、负面清单与60日零收费规则） | L2 | 考公模块：法律常识高频易错点 | 待作答 | [2026-12-28-kaogong-admin-reconsideration-law.md](articles/2026-12-28-kaogong-admin-reconsideration-law.md) |
